@@ -12,14 +12,14 @@ def open(url: str) -> str:
     return f'xdg-open "{url}"'
 
 
-CLAUDE = open("http://chat.localhost?query=%s&agent=user&submit=1")
+CHAT = open("http://chat.localhost?query=%s&agent=user&submit=1")
 
 # %w = X11 window that had focus before the launcher opened.
-# Ctrl+Enter: ask Claude, then restore focus to the pre-launcher window
+# Ctrl+Enter: send to the chat, then restore focus to the pre-launcher window
 # (so the new browser tab opens in the background instead of stealing focus).
 shortcut(
     "<Control>Return",
-    'WID=%w; ' + CLAUDE + ' & sleep 0.2; xdotool windowactivate "$WID"',
+    'WID=%w; ' + CHAT + ' & sleep 0.2; xdotool windowactivate "$WID"',
 )
 shortcut("<Alt>a", open("https://www.aliexpress.com/wholesale?SearchText=%s"))
 shortcut("<Alt>g", open("https://www.google.com/search?q=%s"))
@@ -29,8 +29,8 @@ shortcut("<Alt>t", open("http://chat.localhost?query=%s&agent=vocab&submit=1"))
 shortcut("<Alt>w", open("https://en.wikipedia.org/wiki/Special:Search?search=%s"))
 shortcut("<Alt>y", open("https://www.youtube.com/results?search_query=%s"))
 
-# Plain Enter: ask Claude (URL is auto-submitted by claude-autosubmit.userscript.js).
-submit(CLAUDE)
+# Plain Enter: send to the chat (the chat app auto-submits the query on load).
+submit(CHAT)
 
 # Ctrl+P / Ctrl+N step backward / forward through the launcher's query history,
 # replacing the input field with the remembered query (use a different accelerator
