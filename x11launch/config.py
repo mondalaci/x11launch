@@ -8,13 +8,16 @@ If that file exists, it is the only config loaded. If it does not exist, the
 bundled x11launch/config_example.py is loaded instead (no merging).
 
 Config helpers:
-  shortcut(accelerator, command)
-      Run a shell command when the accelerator is pressed.
-  submit(command)
+  shortcut(accelerator, command, dest="")
+      Run a shell command when the accelerator is pressed. dest is an
+      optional short destination label shown in the screen-bottom hint bar
+      while Alt is held; when omitted it is derived from the first URL in
+      command.
+  submit(command, dest="")
       Run a shell command on plain Enter (Return). Equivalent to
       shortcut("Return", command); an explicit shortcut("Return", …) wins.
-  historyPrev(accelerator="<Control>p")
-  historyNext(accelerator="<Control>n")
+  historyPrev(accelerator="<Control>p", dest="prev query")
+  historyNext(accelerator="<Control>n", dest="next query")
       Bind the built-in "query history previous/next" launcher actions.
       They replace the input field with the previous / next remembered
       query (queries are remembered each time a shell command runs).
@@ -37,6 +40,7 @@ correct window. Otherwise the command runs unchanged and the query is ignored.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -60,39 +64,44 @@ class Binding(NamedTuple):
     kind:
         "shell"   -> payload is a shell command (see dispatch_shortcut_command)
         "builtin" -> payload is a BUILTIN_* identifier handled by the app
+    dest:
+        Short destination label for the screen-bottom hint bar (already
+        resolved: never empty for shell bindings, host-derived from the
+        command when the config did not pass one).
     """
 
     keyval: int
     mods: Gdk.ModifierType
     kind: str
     payload: str
+    dest: str = ""
 
 
-_config_shortcuts: list[tuple[str, str]] = []
-_config_submit: list[str] = []
-# History helpers store accelerator overrides (empty list means "not registered").
-_config_history_prev: list[str] = []
-_config_history_next: list[str] = []
+_config_shortcuts: list[tuple[str, str, str]] = []
+_config_submit: list[tuple[str, str]] = []
+# History helpers store (accelerator, dest) overrides (empty list means "not registered").
+_config_history_prev: list[tuple[str, str]] = []
+_config_history_next: list[tuple[str, str]] = []
 
 
-def shortcut(accelerator: str, command: str) -> None:
+def shortcut(accelerator: str, command: str, dest: str = "") -> None:
     """Register a shortcut; intended for use only inside the user config file."""
-    _config_shortcuts.append((accelerator, command))
+    _config_shortcuts.append((accelerator, command, dest))
 
 
-def submit(command: str) -> None:
+def submit(command: str, dest: str = "") -> None:
     """Register plain Enter (Return); intended for use only inside the user config file."""
-    _config_submit.append(command)
+    _config_submit.append((command, dest))
 
 
-def historyPrev(accelerator: str = "<Control>p") -> None:
+def historyPrev(accelerator: str = "<Control>p", dest: str = "prev query") -> None:
     """Bind the built-in 'history previous' launcher action (default <Control>p)."""
-    _config_history_prev.append(accelerator)
+    _config_history_prev.append((accelerator, dest))
 
 
-def historyNext(accelerator: str = "<Control>n") -> None:
+def historyNext(accelerator: str = "<Control>n", dest: str = "next query") -> None:
     """Bind the built-in 'history next' launcher action (default <Control>n)."""
-    _config_history_next.append(accelerator)
+    _config_history_next.append((accelerator, dest))
 
 
 def _reset_registry() -> None:
@@ -138,6 +147,24 @@ def bundled_config_example_path() -> Path:
     return Path(__file__).resolve().parent / "config_example.py"
 
 
+_URL_HOST_RE = re.compile(r"https?://([^/\s\"']+)", re.IGNORECASE)
+
+
+def derive_short_destination(command: str) -> str:
+    """Best-effort short destination for the hint footer: the host of the first URL.
+
+    'https://www.google.com/search?q=%s' -> 'google.com'. Returns "" when the
+    command holds no URL (the hint then shows only the accelerator label).
+    """
+    m = _URL_HOST_RE.search(command)
+    if not m:
+        return ""
+    host = m.group(1).rsplit("@", 1)[-1].split(":", 1)[0]
+    if host.lower().startswith("www."):
+        host = host[4:]
+    return host
+
+
 def load_shortcuts() -> list[Binding]:
     """Load config from the official file if it exists, else from bundled example."""
     _reset_registry()
@@ -172,7 +199,7 @@ def load_shortcuts() -> list[Binding]:
 
     out: list[Binding] = []
     seen: set[tuple[int, int]] = set()
-    for accel, cmd in list(_config_shortcuts):
+    for accel, cmd, dest in list(_config_shortcuts):
         try:
             kv, md = spec_to_keyval_mods(accel)
         except Exception as e:
@@ -189,7 +216,8 @@ def load_shortcuts() -> list[Binding]:
             )
             continue
         seen.add(dup_key)
-        out.append(Binding(kv, md, "shell", cmd.strip()))
+        cmd = cmd.strip()
+        out.append(Binding(kv, md, "shell", cmd, dest.strip() or derive_short_destination(cmd)))
 
     # submit(command): a shell command on the fixed accelerator "Return".
     if _config_submit:
@@ -198,7 +226,9 @@ def load_shortcuts() -> list[Binding]:
                 "x11launch: submit() called multiple times; using the last command",
                 file=sys.stderr,
             )
-        sub_cmd = _config_submit[-1].strip()
+        sub_cmd, sub_dest = _config_submit[-1]
+        sub_cmd = sub_cmd.strip()
+        sub_dest = sub_dest.strip() or derive_short_destination(sub_cmd)
         try:
             kv, md = spec_to_keyval_mods("Return")
         except Exception as e:
@@ -212,7 +242,7 @@ def load_shortcuts() -> list[Binding]:
                 )
             else:
                 seen.add(key)
-                out.append(Binding(kv, md, "shell", sub_cmd))
+                out.append(Binding(kv, md, "shell", sub_cmd, sub_dest))
 
     # historyPrev()/historyNext(): built-in launcher actions; argument overrides the accelerator.
     for helper_name, accels, default_accel, action_id in (
@@ -226,7 +256,8 @@ def load_shortcuts() -> list[Binding]:
                 f"x11launch: {helper_name}() called multiple times; using the last accelerator",
                 file=sys.stderr,
             )
-        accel = accels[-1].strip() or default_accel
+        accel_raw, dest_raw = accels[-1]
+        accel = accel_raw.strip() or default_accel
         try:
             kv, md = spec_to_keyval_mods(accel)
         except Exception as e:
@@ -244,7 +275,7 @@ def load_shortcuts() -> list[Binding]:
             )
             continue
         seen.add(key)
-        out.append(Binding(kv, md, "builtin", action_id))
+        out.append(Binding(kv, md, "builtin", action_id, dest_raw.strip()))
 
     resolved = path.resolve()
     if use_user:

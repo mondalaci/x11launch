@@ -31,6 +31,7 @@ python -m x11launch
 - **Escape** or **Ctrl+Space** (while focused): hide the launcher.
 - **Enter**: if the loaded config defines **`submit(…)`** (or **`shortcut("Return", …)`**), that command runs; with no user config, the bundled example supplies **`submit`**. Otherwise Enter clears the field and hides the launcher.
 - **Shift+Enter**: newline in the query (multi-line input).
+- **Hold Alt**: a click-through hint bar appears along the bottom edge of the screen listing the loaded shortcuts (accelerator + short destination); release Alt to hide it. The destination comes from the third argument of **`shortcut(accelerator, command, dest="…")`** / **`submit(command, dest="…")`**, or is derived from the first URL in the command when omitted.
 
 If Keybinder is missing or the binding fails, a message is printed to stderr and you can still open the app from the tray (when available) or by running `x11launch` again.
 
@@ -40,12 +41,12 @@ If Keybinder is missing or the binding fails, a message is printed to stderr and
 
 If there is **no** official config file, x11launch loads the bundled **`x11launch/config_example.py`** as the whole config (copy it to `~/.config/x11launch/config.py` when you want to customize).
 
-In the active config file, register keys with **`shortcut(gtk_accelerator, command)`** and plain **Enter** with **`submit(command)`**. Accelerators use GTK’s native format (`gtk_accelerator_parse`), e.g. `<Control>l`, `<Alt>F4`. See the [GTK 3 docs](https://docs.gtk.org/gtk3/func.accelerator_parse.html). A **`shortcut("Return", …)`** overrides **`submit(…)`** if both are present.
+In the active config file, register keys with **`shortcut(gtk_accelerator, command, dest="")`** and plain **Enter** with **`submit(command, dest="")`**. Accelerators use GTK’s native format (`gtk_accelerator_parse`), e.g. `<Control>l`, `<Alt>F4`. See the [GTK 3 docs](https://docs.gtk.org/gtk3/func.accelerator_parse.html). The optional **`dest`** is the short destination label shown in the Alt-held hint bar at the bottom of the screen; when omitted it is derived from the first URL in the command. A **`shortcut("Return", …)`** overrides **`submit(…)`** if both are present.
 
 Two built-in launcher actions can also be bound from the config (an explicit `shortcut(...)` for the same accelerator wins):
 
-- **`historyPrev(accelerator="<Control>p")`** — replace the input field with the previous query in history.
-- **`historyNext(accelerator="<Control>n")`** — replace the input field with the next query in history (eventually restoring whatever you were typing before you started navigating).
+- **`historyPrev(accelerator="<Control>p", dest="prev query")`** — replace the input field with the previous query in history.
+- **`historyNext(accelerator="<Control>n", dest="next query")`** — replace the input field with the next query in history (eventually restoring whatever you were typing before you started navigating).
 
 The launcher remembers every query that was sent through a shell binding (e.g. via `submit(…)` or a `shortcut(…)`), deduping consecutive duplicates. History is in-memory only and is cleared when the app exits.
 

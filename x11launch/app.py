@@ -14,6 +14,7 @@ import time
 import warnings
 from pathlib import Path
 
+import cairo
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -55,6 +56,11 @@ _TRAY_RASTER_REVISION = 1  # bump if raster size / pipeline changes (cache file 
 # Query field typography (points); one-line height is derived from this + margins.
 _QUERY_FONT_PT = 16
 _QUERY_WINDOW_WIDTH = 720
+
+# Alt-held hint bar (separate click-through window pinned to the bottom of the screen).
+_HINTS_MAX_CHARS = 160
+# Park the bar here while realized-but-hidden so its first map never flashes on screen.
+_HINTS_OFFSCREEN = -10000
 
 # Vertical gap between Shift+Enter paragraphs (tag-based so the last paragraph has no extra bottom pad).
 _PARA_GAP_PX = 12
@@ -103,6 +109,17 @@ def _ensure_window_chrome_css() -> None:
     .x11launch-shell textview.view {
       background-color: transparent;
       border-radius: 7px;
+    }
+    #x11launch-hints-window {
+      background-color: transparent;
+    }
+    .x11launch-hints-bar {
+      border-radius: 10px 10px 0 0;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-bottom: 0;
+      background-color: rgba(0, 0, 0, 0.72);
+      color: rgba(255, 255, 255, 0.9);
+      padding: 8px 16px;
     }
     """
     provider = Gtk.CssProvider()
@@ -304,6 +321,8 @@ class X11launchApp(Gtk.Application):
         self._keybinder_inited = False
         self._keybinder_closure = None
         self._query_buffer_changed_id: int = 0
+        self._hints_window: Gtk.Window | None = None
+        self._hints_label: Gtk.Label | None = None
         self._shortcuts: list[Binding] = load_shortcuts()
         self._x11_pre_launcher_wid: str | None = None
         # Query history is in-memory only (lost on restart). Cursor points into
@@ -446,6 +465,7 @@ class X11launchApp(Gtk.Application):
             self._x11_pre_launcher_wid = _xdotool_get_active_window_id()
             _log.debug("_present_launcher captured pre-launcher X11 wid=%s", self._x11_pre_launcher_wid)
             self._reset_history_navigation()
+            self._set_hints_visible(False)
             if self._window.get_realized():
                 self._reset_launcher_geometry()
         self._window.show_all()
@@ -481,6 +501,7 @@ class X11launchApp(Gtk.Application):
         if current is not None and current.is_ancestor(self._window):
             _log.debug("_hide_launcher Gtk.grab_remove(%s)", current)
             Gtk.grab_remove(current)
+        self._set_hints_visible(False)
         self._window.hide()
         _log.debug("_hide_launcher after hide visible=%s", self._window.get_visible())
         # Do not call Keybinder unbind/bind here. Cycling bind on every hide breaks the
@@ -494,6 +515,7 @@ class X11launchApp(Gtk.Application):
             print(f"x11launch: reload config failed: {e}", file=sys.stderr)
             return
         _log.debug("reload config: %d shortcuts", len(self._shortcuts))
+        self._refresh_hints()
 
     def _setup_tray(self) -> None:
         self._appind = _import_appindicator()
@@ -565,7 +587,10 @@ class X11launchApp(Gtk.Application):
         tv.set_pixels_above_lines(0)
         tv.set_pixels_below_lines(0)
         tv.set_accepts_tab(False)
+        tv.add_events(Gdk.EventMask.KEY_RELEASE_MASK)
         tv.connect("key-press-event", self._on_query_key_press)
+        tv.connect("key-release-event", self._on_query_key_release)
+        tv.connect("focus-out-event", self._on_query_focus_out)
         tv.connect("size-allocate", self._on_query_size_allocate)
         buf = tv.get_buffer()
         buf.create_tag("para_gap_above", pixels_above_lines=_PARA_GAP_PX)
@@ -591,6 +616,8 @@ class X11launchApp(Gtk.Application):
 
         win.connect("delete-event", self._on_window_delete)
 
+        self._build_hints_window()
+
         self._window = win
         self._query_view = tv
         win.hide()
@@ -600,6 +627,132 @@ class X11launchApp(Gtk.Application):
         _log.debug("delete-event on window")
         self._hide_launcher()
         return True
+
+    def _build_hints_window(self) -> None:
+        """Separate always-on-top, non-focusable, click-through bar pinned to the screen bottom.
+
+        Kept apart from the launcher window so showing the shortcuts never resizes or
+        re-centers the query input while Alt is held.
+        """
+        win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        win.set_name("x11launch-hints-window")
+        win.set_title("x11launch hints")
+        win.set_decorated(False)
+        win.set_resizable(False)
+        win.set_skip_taskbar_hint(True)
+        win.set_skip_pager_hint(True)
+        win.set_accept_focus(False)
+        win.set_can_focus(False)
+        win.set_keep_above(True)
+        win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        win.set_position(Gtk.WindowPosition.NONE)
+        screen = Gdk.Screen.get_default()
+        rgba = screen.get_rgba_visual() if screen is not None else None
+        if rgba is not None:
+            win.set_visual(rgba)
+            win.set_app_paintable(True)
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        bar.get_style_context().add_class("x11launch-hints-bar")
+        label = Gtk.Label()
+        label.set_line_wrap(True)
+        label.set_justify(Gtk.Justification.LEFT)
+        label.set_xalign(0.0)
+        label.set_max_width_chars(_HINTS_MAX_CHARS)
+        bar.pack_start(label, True, True, 0)
+        win.add(bar)
+
+        win.connect("realize", self._on_hints_window_realized)
+        self._hints_window = win
+        self._hints_label = label
+        self._refresh_hints()
+        # Map once (offscreen, see the realize handler) so the real size is known and the
+        # click-through input shape is installed, then keep it hidden until Alt is held.
+        win.show_all()
+        win.hide()
+
+    def _on_hints_window_realized(self, win: Gtk.Window) -> None:
+        gdk_win = win.get_window()
+        if gdk_win is None:
+            return
+        try:
+            # Unmanaged so the WM never repositions it and the exact bottom edge sticks.
+            gdk_win.set_override_redirect(True)
+            # Empty input region: every click passes through to whatever is beneath the bar.
+            gdk_win.input_shape_combine_region(cairo.Region(), 0, 0)
+        except Exception as e:
+            _log.debug("hints window realize setup failed: %s", e)
+        win.move(_HINTS_OFFSCREEN, _HINTS_OFFSCREEN)
+
+    def _refresh_hints(self) -> None:
+        """Rebuild the bar text from the loaded bindings (accelerator + destination)."""
+        lbl = self._hints_label
+        if lbl is None:
+            return
+        parts: list[str] = []
+        for b in self._shortcuts:
+            label = Gtk.accelerator_get_label(b.keyval, b.mods)
+            dest = b.dest.strip()
+            parts.append(f"{label} {dest}" if dest else label)
+        lbl.set_text("   \u00b7   ".join(parts))
+        _log.debug("hints refreshed: %d entries", len(parts))
+
+    def _set_hints_visible(self, visible: bool) -> None:
+        win = self._hints_window
+        if win is None or visible == win.get_visible():
+            return
+        _log.debug("hints bar visible -> %s", visible)
+        if visible:
+            # show() rather than present() so focus never leaves the query field. It must be
+            # mapped before moving: GTK discards a move() issued while the window is unmapped
+            # and remaps at the last mapped position (which is parked offscreen), so the bar
+            # would first appear offscreen.
+            win.show()
+            self._position_hints_window()
+            gdk_win = win.get_window()
+            if gdk_win is not None:
+                gdk_win.raise_()
+        else:
+            win.hide()
+
+    def _position_hints_window(self) -> None:
+        win = self._hints_window
+        if win is None:
+            return
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+        monitor = None
+        seat = display.get_default_seat()
+        if seat is not None:
+            pointer = seat.get_pointer()
+            if pointer is not None:
+                # Gdk.Device.get_position() -> (screen, x, y)
+                _screen, px, py = pointer.get_position()
+                monitor = display.get_monitor_at_point(px, py)
+        if monitor is None:
+            monitor = display.get_primary_monitor()
+        if monitor is None:
+            return
+        geom = monitor.get_geometry()
+        _min_w, pref_w = win.get_preferred_width()
+        _min_h, pref_h = win.get_preferred_height()
+        alloc_w, alloc_h = win.get_size()
+        w = pref_w if pref_w > 1 else alloc_w
+        h = pref_h if pref_h > 1 else alloc_h
+        x = geom.x + max(0, (geom.width - w) // 2)
+        y = geom.y + geom.height - h
+        win.move(x, y)
+        _log.debug("hints bar placed x=%d y=%d w=%d h=%d", x, y, w, h)
+
+    def _on_query_key_release(self, _tv: Gtk.TextView, event: Gdk.EventKey) -> bool:
+        if event.keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R):
+            self._set_hints_visible(False)
+        return False
+
+    def _on_query_focus_out(self, _tv: Gtk.TextView, _event: Gdk.EventFocus) -> bool:
+        self._set_hints_visible(False)
+        return False
 
     def _query_buffer_text(self) -> str:
         if not self._query_view:
@@ -661,13 +814,14 @@ class X11launchApp(Gtk.Application):
         if seat is not None:
             pointer = seat.get_pointer()
             if pointer is not None:
-                _, px, py, _ = pointer.get_position()
+                # Gdk.Device.get_position() -> (screen, x, y)
+                _screen, px, py = pointer.get_position()
                 monitor = display.get_monitor_at_point(px, py)
         if monitor is None:
             monitor = display.get_primary_monitor()
         if monitor is None:
             return
-        geom = display.get_monitor_geometry(monitor)
+        geom = monitor.get_geometry()
         win_w, win_h = win.get_size()
         if win_w <= 1 or win_h <= 1:
             alloc = win.get_allocation()
@@ -739,6 +893,8 @@ class X11launchApp(Gtk.Application):
             event.keyval,
             event.state,
         )
+        if event.keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R):
+            self._set_hints_visible(True)
         if event.keyval == Gdk.KEY_Escape:
             _log.debug("query: Escape -> hide")
             self._hide_launcher()
