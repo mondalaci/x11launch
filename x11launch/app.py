@@ -448,9 +448,18 @@ class X11launchApp(Gtk.Application):
         return GLib.SOURCE_REMOVE
 
     def _finalize_launcher_present_idle(self) -> bool:
-        if self._window and self._window.get_visible():
-            self._reset_launcher_geometry()
-            self._center_window_on_screen()
+        win = self._window
+        if win is None or not win.get_visible():
+            return GLib.SOURCE_REMOVE
+        alloc = win.get_allocation()
+        if not win.get_mapped() or alloc.width <= 1 or alloc.height <= 1:
+            # GTK discards resize()/move() on an unmapped window and get_size() still
+            # reports the pre-hide size, so resetting here would size the frame against
+            # the wrong height and leave the window off centre. Retry until it is mapped.
+            GLib.timeout_add(10, self._finalize_launcher_present_idle)
+            return GLib.SOURCE_REMOVE
+        self._reset_launcher_geometry()
+        self._center_window_on_screen()
         return GLib.SOURCE_REMOVE
 
     def _present_launcher(self, *, from_hotkey: bool = False) -> None:
