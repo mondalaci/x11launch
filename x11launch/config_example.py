@@ -16,7 +16,12 @@ def open(url: str) -> str:
     return f'xdg-open "{url}"'
 
 
-CHAT = open("http://chat.localhost?query=%s&submit=1")
+# Both chats and the vocabulary tutor are opencode projects. Naming the project
+# explicitly makes a shortcut land where it says, instead of wherever the chat
+# app last remembered; `?project=` scopes one visit without moving that memory.
+PROJECTS = "/home/laci/.local/share/opencode-projects"
+CHAT = open(f"http://chat.localhost?project={PROJECTS}/chats&query=%s&submit=1")
+VOCAB = open(f"http://chat.localhost?project={PROJECTS}/vocab&query=%s&submit=1")
 
 # %w = X11 window that had focus before the launcher opened.
 # Ctrl+Enter: send to the chat, then restore focus to the pre-launcher window
@@ -30,7 +35,7 @@ shortcut("<Alt>a", open("https://www.aliexpress.com/wholesale?SearchText=%s"), "
 shortcut("<Alt>g", open("https://www.google.com/search?q=%s"), "google")
 shortcut("<Alt>i", open("https://www.google.com/search?tbm=isch&q=%s"), "images")
 shortcut("<Alt>r", open("https://www.reddit.com/search/?q=%s"), "reddit")
-shortcut("<Alt>t", open("http://chat.localhost?project=/home/laci/projects/vocab&query=%s&submit=1"), "vocab")
+shortcut("<Alt>t", VOCAB, "vocab")
 shortcut("<Alt>w", open("https://en.wikipedia.org/wiki/Special:Search?search=%s"), "wikipedia")
 shortcut("<Alt>y", open("https://www.youtube.com/results?search_query=%s"), "youtube")
 
