@@ -10,10 +10,13 @@
 //
 // A config is a CommonJS module exporting a function that receives the
 // registration helpers:
-//   shortcut(accelerator, command, dest = '')
-//   submit(command, dest = '')
+//   shortcut(accelerator, command, dest = '', project = '')
+//   submit(command, dest = '', project = '')
 //   historyPrev(accelerator = 'Control+P', dest = 'prev query')
 //   historyNext(accelerator = 'Control+N', dest = 'next query')
+//
+// `project` is the directory %p expands to when the input carries no project
+// tag; a tag selected in the launcher takes its place.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -62,7 +65,7 @@ function registerBindings({ shortcuts, submits, historyPrev, historyNext }, warn
   const bindings = [];
   const seen = new Set();
 
-  const add = (accelerator, kind, payload, dest) => {
+  const add = (accelerator, kind, payload, dest, project = '') => {
     let accel;
     try {
       accel = parseAccelerator(accelerator);
@@ -76,28 +79,41 @@ function registerBindings({ shortcuts, submits, historyPrev, historyNext }, warn
       return;
     }
     seen.add(id);
-    bindings.push({ accel, accelerator: accelerator.trim(), kind, payload, dest });
+    bindings.push({
+      accel,
+      accelerator: accelerator.trim(),
+      kind,
+      payload,
+      dest,
+      project: expandHome(String(project).trim()),
+    });
   };
 
-  for (const { accelerator, command, dest } of shortcuts) {
+  for (const { accelerator, command, dest, project } of shortcuts) {
     const cmd = String(command).trim();
     if (!cmd) {
       warn(`skipping ${accelerator}: empty command`);
       continue;
     }
-    add(accelerator, 'shell', cmd, String(dest).trim() || deriveShortDestination(cmd));
+    add(accelerator, 'shell', cmd, String(dest).trim() || deriveShortDestination(cmd), project);
   }
 
   if (submits.length > 0) {
     if (submits.length > 1) warn('submit() called multiple times; using the last command');
-    const { command, dest } = submits[submits.length - 1];
+    const { command, dest, project } = submits[submits.length - 1];
     const cmd = String(command).trim();
     if (!cmd) {
       warn('submit() ignored: empty command');
     } else if (seen.has(accelId(parseAccelerator(SUBMIT_ACCELERATOR)))) {
       warn('submit() ignored because shortcut("Return", ...) is already defined');
     } else {
-      add(SUBMIT_ACCELERATOR, 'shell', cmd, String(dest).trim() || deriveShortDestination(cmd));
+      add(
+        SUBMIT_ACCELERATOR,
+        'shell',
+        cmd,
+        String(dest).trim() || deriveShortDestination(cmd),
+        project,
+      );
     }
   }
 
@@ -143,11 +159,11 @@ function loadConfig({ env = process.env, warn = defaultWarn } = {}) {
     historyNext: [],
   };
   const helpers = {
-    shortcut(accelerator, command, dest = '') {
-      state.shortcuts.push({ accelerator, command, dest });
+    shortcut(accelerator, command, dest = '', project = '') {
+      state.shortcuts.push({ accelerator, command, dest, project });
     },
-    submit(command, dest = '') {
-      state.submits.push({ command, dest });
+    submit(command, dest = '', project = '') {
+      state.submits.push({ command, dest, project });
     },
     historyPrev(accelerator = DEFAULT_HISTORY_PREV, dest = 'prev query') {
       state.historyPrev.push({ accelerator, dest });

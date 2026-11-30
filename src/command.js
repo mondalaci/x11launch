@@ -12,11 +12,15 @@ function urlEncode(text) {
   );
 }
 
-/** Apply %w (pre-launcher window id) and %s (URL-encoded query) placeholders. */
-function expandCommand(command, { query = '', preLauncherWid = null } = {}) {
+/**
+ * Apply %w (pre-launcher window id), %s (URL-encoded query) and %p
+ * (URL-encoded project directory) placeholders.
+ */
+function expandCommand(command, { query = '', preLauncherWid = null, project = '' } = {}) {
   let line = String(command);
   if (line.includes('%w')) line = line.split('%w').join(preLauncherWid || '');
   if (line.includes('%s')) line = line.split('%s').join(urlEncode(query));
+  if (line.includes('%p')) line = line.split('%p').join(urlEncode(project));
   return line;
 }
 

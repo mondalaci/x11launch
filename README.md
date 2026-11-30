@@ -39,10 +39,13 @@ pm2 save
 ## Usage
 
 - **Ctrl+Space** (global): show the launcher and focus the query field (X11). While the launcher is focused it hides it again.
-- **Escape**: hide the launcher.
-- **Enter**: if the loaded config defines **`submit(…)`** (or **`shortcut("Return", …)`**), that command runs; with no user config, the bundled default supplies **`submit`**. Otherwise Enter clears the field and hides the launcher.
+- **Tab**: open the project tag picker. Type to filter opencode projects, use **Up/Down** to choose one, **Enter** or **Tab** to tag it, and **Escape** to close the picker. The tag appears at the left of the input; remove it with its **×** or with **Backspace** on an empty query.
+- **Escape**: hide the launcher (when the tag picker is open, it closes the picker instead).
+- **Enter**: if the loaded config defines **`submit(…)`** (or **`shortcut("Return", …)`**), that command runs; with no user config, the bundled default supplies **`submit`**. A project tag replaces **`%p`**, so Enter targets the tagged opencode project instead of the default chat project. Otherwise Enter clears the field and hides the launcher.
 - **Shift+Enter**: newline in the query (multi-line input).
 - **Hold Alt**: a click-through hint bar appears along the bottom edge of the screen listing the loaded shortcuts (accelerator + short destination); release Alt to hide it. The destination comes from the third argument of **`shortcut(accelerator, command, dest)`** / **`submit(command, dest)`**, or is derived from the first URL in the command when omitted.
+
+The project picker reads the projects opencode knows about from its local database (`$XDG_DATA_HOME/opencode/opencode.db`, usually `~/.local/share/opencode/opencode.db`), collapsing duplicate rows and leaving out archived projects. If that database is unavailable it falls back to the directories under `~/.local/share/opencode-projects`.
 
 If the global hotkey cannot be registered (display conflict or Wayland), a message is printed to stderr and you can still open the app from the tray or by running `x11launch` again.
 
@@ -57,13 +60,14 @@ A config is a CommonJS module exporting a function that receives the registratio
 ```js
 module.exports = ({ shortcut, submit, historyPrev, historyNext }) => {
   shortcut('Alt+G', 'xdg-open "https://www.google.com/search?q=%s"', 'google');
-  submit('xdg-open "https://example.com/?q=%s"', 'example');
+  // %p is the tagged opencode project; the fourth argument is its default.
+  submit('xdg-open "http://chat.localhost?project=%p&query=%s&submit=1"', 'chat', '/path/to/chats');
   historyPrev('Control+P');
   historyNext('Control+N');
 };
 ```
 
-Accelerators use **Electron's format** (`Control+Return`, `Alt+G`, `Control+Space`), not GTK's `<Control>g` strings. The optional **`dest`** is the short label shown in the hint bar; when omitted it is derived from the first URL in the command. An explicit **`shortcut('Return', …)`** overrides **`submit(…)`** if both are present.
+Accelerators use **Electron's format** (`Control+Return`, `Alt+G`, `Control+Space`), not GTK's `<Control>g` strings. The optional **`dest`** is the short label shown in the hint bar; when omitted it is derived from the first URL in the command. The optional fourth argument of **`shortcut(accelerator, command, dest, project)`** and **`submit(command, dest, project)`** is the opencode project directory **`%p`** expands to when the input has no project tag. An explicit **`shortcut('Return', …)`** overrides **`submit(…)`** if both are present.
 
 Two built-in launcher actions can also be bound from the config (an explicit `shortcut(...)` for the same accelerator wins):
 
@@ -72,7 +76,7 @@ Two built-in launcher actions can also be bound from the config (an explicit `sh
 
 The launcher remembers every query that was sent through a shell binding (e.g. via `submit(…)` or a `shortcut(…)`), deduping consecutive duplicates. History is in-memory only and is cleared when the app exits. **Reload config** in the tray menu re-reads the config file without restarting.
 
-If **`command`** contains **`%s`**, each is replaced with the query **URL-encoded**. **`%w`** is replaced with the X11 window id that had focus **before** the launcher was shown (so you can **`xdotool windowactivate`** back to it; **`$(xdotool getactivewindow)`** inside the command would see the launcher instead). Without placeholders, the command runs unchanged.
+If **`command`** contains **`%s`**, each is replaced with the query **URL-encoded**. **`%p`** is replaced with the selected project's directory, or the binding's default project when there is no tag, also **URL-encoded**. **`%w`** is replaced with the X11 window id that had focus **before** the launcher was shown (so you can **`xdotool windowactivate`** back to it; **`$(xdotool getactivewindow)`** inside the command would see the launcher instead). Without placeholders, the command runs unchanged.
 
 Example (see `config.example.js`):
 

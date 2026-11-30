@@ -5,6 +5,12 @@
   --shell-border: rgba(0, 0, 0, 0.42);
   --shadow: rgba(0, 0, 0, 0.2);
   --scrollbar-thumb: rgba(0, 0, 0, 0.28);
+  --muted: rgba(0, 0, 0, 0.55);
+  --tag-bg: rgba(47, 111, 237, 0.12);
+  --tag-border: rgba(47, 111, 237, 0.38);
+  --tag-fg: #17458f;
+  --picker-border: rgba(0, 0, 0, 0.12);
+  --picker-hover: rgba(0, 0, 0, 0.065);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -14,6 +20,12 @@
     --shell-border: rgba(255, 255, 255, 0.32);
     --shadow: rgba(0, 0, 0, 0.45);
     --scrollbar-thumb: rgba(255, 255, 255, 0.3);
+    --muted: rgba(255, 255, 255, 0.6);
+    --tag-bg: rgba(96, 165, 250, 0.16);
+    --tag-border: rgba(96, 165, 250, 0.42);
+    --tag-fg: #bfdbfe;
+    --picker-border: rgba(255, 255, 255, 0.14);
+    --picker-hover: rgba(255, 255, 255, 0.075);
   }
 }
 
@@ -40,13 +52,67 @@ body {
   padding: 4px;
 }
 
+.field {
+  position: relative;
+  padding: 16px;
+  /* The tag rides over the first line and is clipped as the query scrolls. */
+  overflow: hidden;
+}
+
+/* A selected project lives at the left of the first line, select2-style. It is
+   out of flow so only that line is indented and the rest of the text starts at
+   the left edge. */
+.tag {
+  position: absolute;
+  top: 18px;
+  left: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  padding: 1px 4px 1px 9px;
+  border: 1px solid var(--tag-border);
+  border-radius: 6px;
+  background: var(--tag-bg);
+  color: var(--tag-fg);
+  font-family: Sans, system-ui, "Cantarell", "Ubuntu", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.tag[hidden] {
+  display: none;
+}
+
+.tag-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-remove {
+  border: 0;
+  padding: 0 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.tag-remove:hover {
+  opacity: 1;
+}
+
 #query {
   display: block;
   box-sizing: border-box;
   width: 100%;
   max-height: 600px;
   margin: 0;
-  padding: 16px;
+  padding: 0;
   border: 0;
   outline: 0;
   resize: none;
@@ -76,4 +142,103 @@ body {
 #query.scrollable::-webkit-scrollbar-thumb {
   border-radius: 4px;
   background: var(--scrollbar-thumb);
+}
+
+/* The Tab picker hangs inside the shell, below the input, so the launcher
+   window simply grows to hold it. */
+.picker {
+  border-top: 1px solid var(--picker-border);
+}
+
+.picker[hidden] {
+  display: none;
+}
+
+.picker-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px 6px;
+}
+
+#picker-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font-family: Sans, system-ui, "Cantarell", "Ubuntu", sans-serif;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+#picker-input::placeholder {
+  color: var(--muted);
+}
+
+.picker-count {
+  flex: none;
+  color: var(--muted);
+  font-family: Sans, system-ui, "Cantarell", "Ubuntu", sans-serif;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.picker-list {
+  max-height: 248px;
+  padding-bottom: 4px;
+  overflow-y: auto;
+}
+
+.picker-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.picker-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.picker-list::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--scrollbar-thumb);
+}
+
+.picker-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 4px;
+  padding: 7px 12px;
+  border-radius: 6px;
+  cursor: default;
+  font-family: Sans, system-ui, "Cantarell", "Ubuntu", sans-serif;
+}
+
+.picker-row.is-cursor {
+  background: var(--picker-hover);
+}
+
+.picker-name {
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-path {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-empty {
+  margin: 0;
+  padding: 8px 16px 12px;
+  color: var(--muted);
+  font-family: Sans, system-ui, "Cantarell", "Ubuntu", sans-serif;
+  font-size: 14px;
 }

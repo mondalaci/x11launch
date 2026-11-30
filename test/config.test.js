@@ -62,6 +62,23 @@ test('loads a user config into bindings', () => {
   assert.ok(warnings.some((m) => /submit\(\) called multiple times/.test(m)));
 });
 
+test('captures the default project passed to shortcut() and submit()', () => {
+  const file = writeTempConfig(`
+    module.exports = ({ shortcut, submit }) => {
+      shortcut('Alt+P', 'echo %p', 'project', '/srv/project');
+      submit('echo %p', 'chat', '/srv/chats');
+    };
+  `);
+  const config = loadConfig({ env: { X11LAUNCH_CONFIG: file }, warn: () => {} });
+  assert.deepEqual(
+    config.bindings.map((binding) => [binding.accelerator, binding.project]),
+    [
+      ['Alt+P', '/srv/project'],
+      ['Return', '/srv/chats'],
+    ],
+  );
+});
+
 test('an explicit Return shortcut wins over submit()', () => {
   const warnings = [];
   const file = writeTempConfig(`

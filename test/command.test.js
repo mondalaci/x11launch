@@ -27,6 +27,14 @@ test('substitutes %w with the pre-launcher window id', () => {
   assert.equal(expandCommand('WID=%w', {}), 'WID=');
 });
 
+test('substitutes every %p with the URL-encoded project directory', () => {
+  assert.equal(
+    expandCommand('a?dir=%p&b=%p', { project: '/home/laci/projects/uhk' }),
+    'a?dir=%2Fhome%2Flaci%2Fprojects%2Fuhk&b=%2Fhome%2Flaci%2Fprojects%2Fuhk',
+  );
+  assert.equal(expandCommand('a?dir=%p', {}), 'a?dir=');
+});
+
 test('leaves commands without placeholders untouched', () => {
   assert.equal(expandCommand('xdotool key ctrl+l', { query: 'ignored' }), 'xdotool key ctrl+l');
 });

@@ -12,15 +12,45 @@
   <body>
     <div class="gutter">
       <div class="shell">
-        <textarea
-          id="query"
-          rows="1"
-          autofocus
-          autocomplete="off"
-          autocapitalize="off"
-          spellcheck="false"
-          wrap="soft"
-        ></textarea>
+        <div class="field">
+          <span class="tag" id="tag" hidden>
+            <span class="tag-label" id="tag-label"></span>
+            <button
+              type="button"
+              class="tag-remove"
+              id="tag-remove"
+              tabindex="-1"
+              aria-label="Remove project tag"
+            >
+              &times;
+            </button>
+          </span>
+          <textarea
+            id="query"
+            rows="1"
+            autofocus
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            wrap="soft"
+          ></textarea>
+        </div>
+        <div class="picker" id="picker" hidden>
+          <div class="picker-search">
+            <input
+              type="text"
+              id="picker-input"
+              placeholder="Search opencode projects…"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              aria-label="Search opencode projects"
+            />
+            <span class="picker-count" id="picker-count"></span>
+          </div>
+          <div class="picker-list" id="picker-list" role="listbox"></div>
+          <p class="picker-empty" id="picker-empty" hidden>No projects found.</p>
+        </div>
       </div>
     </div>
     <script src="launcher.js"></script>

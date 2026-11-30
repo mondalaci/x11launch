@@ -31,6 +31,7 @@ const {
 } = require('./keys');
 const { expandCommand, runCommand } = require('./command');
 const { QueryHistory } = require('./history');
+const { listProjects, projectName } = require('./projects');
 
 const WIDTH = 720;
 const INITIAL_HEIGHT = 200;
@@ -73,6 +74,8 @@ let hotkeyRegistered = false;
 
 let bindings = [];
 let currentQuery = '';
+let currentTag = null;
+let tagPickerOpen = false;
 let preLauncherWid = null;
 
 let hintsText = '';
@@ -320,6 +323,9 @@ function createLauncher() {
   });
 
   launcher.webContents.on('did-finish-load', () => {
+    // A fresh renderer starts with no tag and no picker.
+    currentTag = null;
+    tagPickerOpen = false;
     if (launcher) launcher.webContents.send('measure');
   });
 
@@ -455,6 +461,10 @@ async function showLauncher({ fromHotkey = false } = {}) {
 function hideLauncher() {
   if (!launcher) return;
   hideHints();
+  if (tagPickerOpen) {
+    tagPickerOpen = false;
+    launcher.webContents.send('picker-close');
+  }
   launcher.hide();
   logDebug('launcher hidden');
 }
@@ -468,6 +478,11 @@ function toggleLauncher() {
 function setQuery(text) {
   currentQuery = text;
   if (launcher) launcher.webContents.send('set-query', text);
+}
+
+function clearTag() {
+  currentTag = null;
+  if (launcher) launcher.webContents.send('set-tag', null);
 }
 
 // ---------------------------------------------------------------------------
@@ -498,6 +513,11 @@ function onLauncherInput(event, input) {
     return;
   }
 
+  // While the project picker is up it owns the keyboard: its search field is
+  // focused, and Enter/Escape/Tab select, close and accept instead of running
+  // the launcher's bindings. Ctrl+Space and Alt above still win.
+  if (tagPickerOpen) return;
+
   const key = normalizeKey(input.key);
   if (key === 'escape') {
     event.preventDefault();
@@ -519,6 +539,7 @@ function onLauncherInput(event, input) {
     logDebug('Enter without a binding -> clear and hide');
     event.preventDefault();
     setQuery('');
+    clearTag();
     hideLauncher();
   }
 }
@@ -541,10 +562,12 @@ function activateBinding(binding) {
   const line = expandCommand(binding.payload, {
     query: currentQuery,
     preLauncherWid,
+    project: currentTag?.directory || binding.project || '',
   });
   runCommand(line);
 
   setQuery('');
+  clearTag();
   hideLauncher();
 }
 
@@ -597,6 +620,27 @@ ipcMain.on('query-changed', (event, text) => {
   if (launcher && event.sender === launcher.webContents) {
     currentQuery = String(text);
   }
+});
+
+ipcMain.on('tag-changed', (event, tag) => {
+  if (!launcher || event.sender !== launcher.webContents) return;
+  const directory = tag && typeof tag.directory === 'string' ? tag.directory.trim() : '';
+  currentTag = directory ? { directory, name: projectName(directory) } : null;
+  logDebug('tag ->', currentTag);
+});
+
+ipcMain.on('tag-picker-state', (event, open) => {
+  if (launcher && event.sender === launcher.webContents) {
+    tagPickerOpen = Boolean(open);
+    logDebug('tag picker', tagPickerOpen ? 'open' : 'closed');
+  }
+});
+
+ipcMain.handle('list-projects', (event) => {
+  if (!launcher || event.sender !== launcher.webContents) return [];
+  const projects = listProjects();
+  logDebug('projects', projects.length);
+  return projects;
 });
 
 ipcMain.on('launcher-size', (event, size) => {
