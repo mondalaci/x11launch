@@ -496,6 +496,7 @@ function renderPicker() {
     row.className = index === cursor ? 'picker-row is-cursor' : 'picker-row';
     row.setAttribute('role', 'option');
     row.setAttribute('aria-selected', index === cursor ? 'true' : 'false');
+    row.dataset.index = String(index);
     row.title = project.directory;
 
     const name = document.createElement('span');
@@ -510,11 +511,6 @@ function renderPicker() {
     row.addEventListener('mousedown', (event) => {
       event.preventDefault();
       choose(project);
-    });
-    row.addEventListener('mouseenter', () => {
-      if (cursor === index) return;
-      cursor = index;
-      renderPicker();
     });
     fragment.append(row);
   });
@@ -687,6 +683,18 @@ fileInput.addEventListener('change', () => {
 });
 
 pickerInput.addEventListener('input', applyFilter);
+
+// The highlight follows the pointer only on real movement. `mouseenter` would
+// also fire when renderPicker() replaces the row under a stationary pointer,
+// which stole the cursor back from the arrow keys on every keypress.
+pickerList.addEventListener('mousemove', (event) => {
+  const row = event.target instanceof Element ? event.target.closest('.picker-row') : null;
+  if (!row) return;
+  const index = Number(row.dataset.index);
+  if (!Number.isInteger(index) || index === cursor) return;
+  cursor = index;
+  renderPicker();
+});
 
 pickerInput.addEventListener('keydown', (event) => {
   switch (event.key) {
