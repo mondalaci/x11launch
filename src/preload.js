@@ -6,6 +6,9 @@ contextBridge.exposeInMainWorld('launcher', {
   sendQuery(text) {
     ipcRenderer.send('query-changed', text);
   },
+  setParts(parts) {
+    ipcRenderer.send('parts-changed', parts);
+  },
   setTag(tag) {
     ipcRenderer.send('tag-changed', tag);
   },
@@ -20,6 +23,14 @@ contextBridge.exposeInMainWorld('launcher', {
   },
   notifyBlur() {
     ipcRenderer.send('launcher-blur');
+  },
+  /** The Google Photos broker: status, sessions, picked items, their bytes. */
+  photos(request) {
+    return ipcRenderer.invoke('photos-call', request);
+  },
+  /** Show a URL in the user's browser (Google's sign-in and picker pages). */
+  openExternal(url) {
+    return ipcRenderer.invoke('open-external', url);
   },
   onSetQuery(callback) {
     ipcRenderer.on('set-query', (_event, text) => callback(text));

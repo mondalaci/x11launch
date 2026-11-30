@@ -13,13 +13,17 @@ function urlEncode(text) {
 }
 
 /**
- * Apply %w (pre-launcher window id), %s (URL-encoded query) and %p
- * (URL-encoded project directory) placeholders.
+ * Apply %w (pre-launcher window id), %s (URL-encoded query), %i (handoff JSON
+ * file) and %p (URL-encoded project directory) placeholders.
  */
-function expandCommand(command, { query = '', preLauncherWid = null, project = '' } = {}) {
+function expandCommand(
+  command,
+  { query = '', preLauncherWid = null, project = '', handoffFile = '' } = {},
+) {
   let line = String(command);
   if (line.includes('%w')) line = line.split('%w').join(preLauncherWid || '');
   if (line.includes('%s')) line = line.split('%s').join(urlEncode(query));
+  if (line.includes('%i')) line = line.split('%i').join(handoffFile || '');
   if (line.includes('%p')) line = line.split('%p').join(urlEncode(project));
   return line;
 }

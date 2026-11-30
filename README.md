@@ -43,6 +43,7 @@ pm2 save
 - **Escape**: hide the launcher (when the tag picker is open, it closes the picker instead).
 - **Enter**: if the loaded config defines **`submit(…)`** (or **`shortcut("Return", …)`**), that command runs; with no user config, the bundled default supplies **`submit`**. A project tag replaces **`%p`**, so Enter targets the tagged opencode project instead of the default chat project. Otherwise Enter clears the field and hides the launcher.
 - **Shift+Enter**: newline in the query (multi-line input).
+- **Pictures in the query**: an image can sit between the words, at the caret, as a picture on its own line — nothing is written beside it. **Ctrl+V** pastes an image from the clipboard, dropping one onto the launcher works, **Ctrl+I** opens a file dialog, and **Ctrl+Shift+I** picks from Google Photos (the same broker the web chat supervises, loopback 4174). A picture's **×** removes it, or select it and press Backspace. It stands for a token in the query; **`%s`** carries the text without those tokens, and **`%i`** carries the whole prompt, pictures anchored between its words.
 - **Hold Alt**: a click-through hint bar appears along the bottom edge of the screen listing the loaded shortcuts (accelerator + short destination); release Alt to hide it. The destination comes from the third argument of **`shortcut(accelerator, command, dest)`** / **`submit(command, dest)`**, or is derived from the first URL in the command when omitted.
 
 The project picker reads the projects opencode knows about from its local database (`$XDG_DATA_HOME/opencode/opencode.db`, usually `~/.local/share/opencode/opencode.db`), collapsing duplicate rows and leaving out archived projects. If that database is unavailable it falls back to the directories under `~/.local/share/opencode-projects`.
@@ -76,7 +77,17 @@ Two built-in launcher actions can also be bound from the config (an explicit `sh
 
 The launcher remembers every query that was sent through a shell binding (e.g. via `submit(…)` or a `shortcut(…)`), deduping consecutive duplicates. History is in-memory only and is cleared when the app exits. **Reload config** in the tray menu re-reads the config file without restarting.
 
-If **`command`** contains **`%s`**, each is replaced with the query **URL-encoded**. **`%p`** is replaced with the selected project's directory, or the binding's default project when there is no tag, also **URL-encoded**. **`%w`** is replaced with the X11 window id that had focus **before** the launcher was shown (so you can **`xdotool windowactivate`** back to it; **`$(xdotool getactivewindow)`** inside the command would see the launcher instead). Without placeholders, the command runs unchanged.
+If **`command`** contains **`%s`**, each is replaced with the query **URL-encoded**. **`%p`** is replaced with the selected project's directory, or the binding's default project when there is no tag, also **URL-encoded**. **`%w`** is replaced with the X11 window id that had focus **before** the launcher was shown (so you can **`xdotool windowactivate`** back to it; **`$(xdotool getactivewindow)`** inside the command would see the launcher instead). **`%i`** is the path of the JSON handoff file the launcher writes for this act — `{directory, text, files:[{mime, name, dataUrl, mention}]}` — with each picture's `mention` pointing at the token in `text` that stands for it; a command can post it with `curl --data-binary "@%i"`. The file is written 0600 under `$XDG_RUNTIME_DIR/x11launch-handoff/` and replaced on the next handoff. Without placeholders, the command runs unchanged.
+
+Example binding that hands the prompt (pictures included) to the Studio desktop app:
+
+```js
+submit(
+  `curl -fsS -o /dev/null -m 5 -X POST -H "content-type: application/json" --data-binary "@%i" "http://127.0.0.1:45998/handoff"`,
+  'studio',
+  '/path/to/chats',
+);
+```
 
 Example (see `config.example.js`):
 

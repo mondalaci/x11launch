@@ -16,6 +16,7 @@ const {
   globalShortcut,
   ipcMain,
   screen,
+  shell,
 } = require('electron');
 
 const {
@@ -74,6 +75,8 @@ let hotkeyRegistered = false;
 
 let bindings = [];
 let currentQuery = '';
+/** Pictures carried by the field, in the order their tokens sit in the text. */
+let currentParts = [];
 let currentTag = null;
 let tagPickerOpen = false;
 let preLauncherWid = null;
@@ -102,6 +105,60 @@ const LOCK_PATH = path.join(
 );
 let lockFd = null;
 let displacedLiveInstance = false;
+
+/**
+ * Where a handoff payload lives between this process and the command it runs.
+ *
+ * `%i` expands to a file the config's curl posts to the chat app, so pictures
+ * (base64, far too big for a URL) and their mention offsets travel together.
+ * The runtime directory is private to the user; the file is written 0600 and
+ * replaced on the next handoff.
+ */
+const RUNTIME_DIR = (process.env.XDG_RUNTIME_DIR || '').trim() || os.tmpdir();
+const HANDOFF_DIR = path.join(RUNTIME_DIR, 'x11launch-handoff');
+let handoffPath = null;
+
+/** The Google Photos broker the web chat supervises. */
+const PHOTOS_BASE = `http://127.0.0.1:${Number(process.env.PHOTOS_BROKER_PORT) || 4174}`;
+const PHOTOS_PREFIX = '/photos-api/';
+
+/** The text without the tokens that stand for pictures — what `%s` carries. */
+function plainQuery() {
+  let text = currentQuery;
+  for (const part of currentParts) text = text.split(part.token).join('');
+  return text.replace(/[ \t]{2,}/g, ' ').replace(/\n[ \t]+/g, '\n').trim();
+}
+
+/**
+ * Write the ordered prompt to a file for `%i`.
+ *
+ * The pictures' mentions are recomputed here from the tokens still present in
+ * the text, so editing around a picture keeps its place without the renderer
+ * sending byte-sized offsets on every keystroke.
+ */
+function writeHandoff(project) {
+  const files = currentParts
+    .map((part) => {
+      const start = currentQuery.indexOf(part.token);
+      const entry = { mime: part.mime, name: part.name, dataUrl: part.dataUrl };
+      if (start >= 0) entry.mention = { start, end: start + part.token.length, text: part.token };
+      return entry;
+    })
+    .filter((entry) => entry.dataUrl);
+  try {
+    fs.mkdirSync(HANDOFF_DIR, { recursive: true, mode: 0o700 });
+    const file = path.join(HANDOFF_DIR, `handoff-${process.pid}.json`);
+    const payload = { directory: project, text: currentQuery, files };
+    fs.writeFileSync(file, JSON.stringify(payload), { mode: 0o600 });
+    if (handoffPath && handoffPath !== file) fs.rmSync(handoffPath, { force: true });
+    handoffPath = file;
+    logDebug('handoff written', file, files.length, 'files');
+    return file;
+  } catch (err) {
+    console.error(`x11launch: could not write handoff payload: ${err.message}`);
+    return null;
+  }
+}
 
 function readLockPid() {
   try {
@@ -323,8 +380,9 @@ function createLauncher() {
   });
 
   launcher.webContents.on('did-finish-load', () => {
-    // A fresh renderer starts with no tag and no picker.
+    // A fresh renderer starts with no tag and no picker, and no pictures.
     currentTag = null;
+    currentParts = [];
     tagPickerOpen = false;
     if (launcher) launcher.webContents.send('measure');
   });
@@ -477,6 +535,9 @@ function toggleLauncher() {
 
 function setQuery(text) {
   currentQuery = text;
+  // A programmatic query replacement (history, post-activation clear) has no
+  // pictures; the renderer rebuilds its field from this text alone.
+  currentParts = [];
   if (launcher) launcher.webContents.send('set-query', text);
 }
 
@@ -558,11 +619,14 @@ function activateBinding(binding) {
     return;
   }
 
-  history.record(currentQuery);
+  history.record(plainQuery());
+  const project = currentTag?.directory || binding.project || '';
+  const handoffFile = binding.payload.includes('%i') ? writeHandoff(project) : '';
   const line = expandCommand(binding.payload, {
-    query: currentQuery,
+    query: plainQuery(),
     preLauncherWid,
-    project: currentTag?.directory || binding.project || '',
+    project,
+    handoffFile,
   });
   runCommand(line);
 
@@ -622,6 +686,29 @@ ipcMain.on('query-changed', (event, text) => {
   }
 });
 
+/** The pictures in the field; their tokens are already part of the text. */
+ipcMain.on('parts-changed', (event, parts) => {
+  if (!launcher || event.sender !== launcher.webContents) return;
+  const valid = (part) =>
+    part &&
+    typeof part.token === 'string' &&
+    part.token.length < 300 &&
+    typeof part.mime === 'string' &&
+    part.mime.startsWith('image/') &&
+    typeof part.dataUrl === 'string' &&
+    part.dataUrl.startsWith('data:image/') &&
+    part.dataUrl.length <= 20 * 1024 * 1024;
+  currentParts = Array.isArray(parts)
+    ? parts.filter(valid).slice(0, 12).map((part) => ({
+        token: part.token,
+        mime: part.mime,
+        name: typeof part.name === 'string' ? part.name : '',
+        dataUrl: part.dataUrl,
+      }))
+    : [];
+  logDebug('parts ->', currentParts.length);
+});
+
 ipcMain.on('tag-changed', (event, tag) => {
   if (!launcher || event.sender !== launcher.webContents) return;
   const directory = tag && typeof tag.directory === 'string' ? tag.directory.trim() : '';
@@ -641,6 +728,46 @@ ipcMain.handle('list-projects', (event) => {
   const projects = listProjects();
   logDebug('projects', projects.length);
   return projects;
+});
+
+/**
+ * The Google Photos broker, reached from the renderer through this process.
+ *
+ * The broker is loopback HTTP with no CORS, so a `file://` page cannot call it;
+ * and the renderer must never hold the OAuth client or the bearer token, which
+ * it does not — it only asks for a session and for the picked bytes.
+ */
+ipcMain.handle('photos-call', async (event, request) => {
+  if (!launcher || event.sender !== launcher.webContents) return null;
+  const method = String(request?.method || 'GET').toUpperCase();
+  const route = String(request?.path || '');
+  if (!route.startsWith(PHOTOS_PREFIX)) throw new Error('unsupported photos route');
+  const target = `${PHOTOS_BASE}${route}`;
+  const init = { method, headers: {}, signal: AbortSignal.timeout(30_000) };
+  if (request?.json !== undefined) {
+    init.headers['content-type'] = 'application/json';
+    init.body = JSON.stringify(request.json);
+  }
+  const response = await fetch(target, init);
+  if (route.endsWith('/content')) {
+    if (!response.ok) throw new Error(`photos content answered ${response.status}`);
+    const mime = response.headers.get('content-type') || 'image/jpeg';
+    const bytes = Buffer.from(await response.arrayBuffer());
+    return { mime, base64: bytes.toString('base64') };
+  }
+  if (response.status === 204) return null;
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(body?.error?.message || `photos answered ${response.status}`);
+  }
+  return body;
+});
+
+ipcMain.handle('open-external', async (event, url) => {
+  if (!launcher || event.sender !== launcher.webContents) return false;
+  if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return false;
+  await shell.openExternal(url);
+  return true;
 });
 
 ipcMain.on('launcher-size', (event, size) => {
@@ -670,6 +797,14 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   releaseSingleton();
+  if (handoffPath) {
+    try {
+      fs.rmSync(handoffPath, { force: true });
+    } catch {
+      /* already gone */
+    }
+    handoffPath = null;
+  }
 });
 
 app.on('window-all-closed', () => {

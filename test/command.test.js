@@ -35,6 +35,16 @@ test('substitutes every %p with the URL-encoded project directory', () => {
   assert.equal(expandCommand('a?dir=%p', {}), 'a?dir=');
 });
 
+test('substitutes %i with the handoff payload path', () => {
+  assert.equal(
+    expandCommand('curl --data-binary "@%i" http://x/handoff', {
+      handoffFile: '/run/user/1000/x11launch-handoff/handoff-1.json',
+    }),
+    'curl --data-binary "@/run/user/1000/x11launch-handoff/handoff-1.json" http://x/handoff',
+  );
+  assert.equal(expandCommand('curl @%i', {}), 'curl @');
+});
+
 test('leaves commands without placeholders untouched', () => {
   assert.equal(expandCommand('xdotool key ctrl+l', { query: 'ignored' }), 'xdotool key ctrl+l');
 });

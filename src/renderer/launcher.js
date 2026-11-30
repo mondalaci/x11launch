@@ -9,6 +9,10 @@ const pickerInput = document.getElementById('picker-input');
 const pickerList = document.getElementById('picker-list');
 const pickerCount = document.getElementById('picker-count');
 const pickerEmpty = document.getElementById('picker-empty');
+const attachButton = document.getElementById('attach');
+const photosButton = document.getElementById('photos');
+const statusLine = document.getElementById('status');
+const fileInput = document.getElementById('file-input');
 
 // Must match #query's max-height in launcher.css.
 const MAX_QUERY_HEIGHT = 600;
@@ -21,8 +25,22 @@ let pickerOpen = false;
 let loadingProjects = false;
 
 /**
+ * Pictures in the query, each standing for one token in the text.
+ *
+ * The tokens are what the main process posts alongside the prompt — the image's
+ * place between the words — and the chips are only how that place is drawn.
+ */
+let parts = [];
+/** The last caret seen inside the field, restored when a button stole it. */
+let savedRange = null;
+/** True while a Google Photos pick is in flight. */
+let photosBusy = false;
+/** Set by a second click on the Photos button while a pick is running. */
+let photosCancelled = false;
+
+/**
  * Indent the first text line by the tag's width so the tag sits in the text,
- * and keep the tag aligned with that line while the textarea scrolls.
+ * and keep the tag aligned with that line while the field scrolls.
  */
 function updateTagLayout() {
   if (!currentTag) {
@@ -38,7 +56,7 @@ function updateTagLayout() {
 function reportSize() {
   updateTagLayout();
 
-  // Grow the textarea to its content, capped so the window cannot run off the
+  // Grow the field to its content, capped so the window cannot run off the
   // screen. Only the capped case scrolls; otherwise the fractional line height
   // would make Chromium show a scrollbar for a sub-pixel overflow.
   query.style.height = 'auto';
@@ -49,7 +67,7 @@ function reportSize() {
 
   updateTagLayout();
 
-  // Window height = gutter + shell + textarea (+ the picker, while open).
+  // Window height = gutter + shell + field (+ the picker, while open).
   const windowHeight = Math.ceil(document.body.getBoundingClientRect().height);
   window.launcher.reportSize({
     width: document.documentElement.clientWidth,
@@ -57,13 +75,346 @@ function reportSize() {
   });
 }
 
+/* ------------------------------- the editor ------------------------------ */
+
+/**
+ * Walk the field's DOM into the text it stands for.
+ *
+ * A chip contributes its token instead of its (invisible) contents, so the
+ * prompt's text and the visible words are the same thing apart from the one
+ * token per picture.
+ */
+function serialize() {
+  let text = '';
+  const walk = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      text += node.textContent || '';
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const element = node;
+    const token = element.dataset.token;
+    if (token) {
+      text += token;
+      return;
+    }
+    if (element.tagName === 'BR') {
+      text += '\n';
+      return;
+    }
+    if (['DIV', 'P'].includes(element.tagName)) {
+      if (text && !text.endsWith('\n')) text += '\n';
+      for (const child of element.childNodes) walk(child);
+      return;
+    }
+    for (const child of element.childNodes) walk(child);
+  };
+  for (const child of query.childNodes) walk(child);
+  return text;
+}
+
 function sendQuery() {
-  window.launcher.sendQuery(query.value);
+  const text = serialize();
+  // A chip deleted with the keyboard takes its part with it; a part whose token
+  // is gone from the text would otherwise travel as a picture with no place.
+  const alive = parts.filter((part) => text.includes(part.token));
+  if (alive.length !== parts.length) {
+    parts = alive;
+    sendParts();
+  }
+  window.launcher.sendQuery(text);
+}
+
+function sendParts() {
+  window.launcher.setParts(parts);
+}
+
+function currentRange() {
+  const selection = window.getSelection();
+  if (selection && selection.rangeCount && query.contains(selection.getRangeAt(0).startContainer)) {
+    return selection.getRangeAt(0);
+  }
+  if (savedRange && query.contains(savedRange.startContainer)) return savedRange;
+  const range = document.createRange();
+  range.selectNodeContents(query);
+  range.collapse(false);
+  return range;
 }
 
 function placeCaretAtEnd() {
-  const end = query.value.length;
-  query.setSelectionRange(end, end);
+  const range = document.createRange();
+  range.selectNodeContents(query);
+  range.collapse(false);
+  const selection = window.getSelection();
+  if (!selection) return;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  savedRange = range.cloneRange();
+}
+
+/** Put a node at the caret; `trailing` adds the space a chip needs after it. */
+function insertAtCaret(node, trailing = false) {
+  const range = currentRange();
+  query.focus();
+  range.deleteContents();
+  const tail = trailing ? document.createTextNode(' ') : null;
+  const fragment = document.createDocumentFragment();
+  fragment.append(node);
+  if (tail) fragment.append(tail);
+  range.insertNode(fragment);
+  const after = document.createRange();
+  if (tail) after.setStart(tail, 1);
+  else after.setStartAfter(node);
+  after.collapse(true);
+  const selection = window.getSelection();
+  if (selection) {
+    selection.removeAllRanges();
+    selection.addRange(after);
+  }
+  savedRange = after.cloneRange();
+  sendQuery();
+  reportSize();
+}
+
+/** The chip that stands for a picture in the text. */
+function chipNode(part) {
+  const chip = document.createElement('span');
+  chip.className = 'composer-att';
+  chip.contentEditable = 'false';
+  chip.dataset.token = part.token;
+  chip.dataset.kind = 'image';
+  chip.title = part.name;
+
+  const image = document.createElement('img');
+  image.src = part.dataUrl;
+  image.alt = part.name;
+  // The field's height is driven by its content; an image only takes its size
+  // once decoded, so the window has to be measured again when that happens.
+  image.addEventListener('load', reportSize);
+  chip.append(image);
+
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'composer-att-remove';
+  remove.title = `Remove ${part.name}`;
+  remove.setAttribute('aria-label', `Remove ${part.name}`);
+  remove.addEventListener('mousedown', (event) => event.preventDefault());
+  remove.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    chip.remove();
+    parts = parts.filter((candidate) => candidate.token !== part.token);
+    sendParts();
+    sendQuery();
+    reportSize();
+    query.focus();
+  });
+  chip.append(remove);
+  return chip;
+}
+
+function uniqueToken(name) {
+  const taken = new Set(parts.map((part) => part.token));
+  const bare = String(name || 'image').trim() || 'image';
+  const wanted = `@${bare}`;
+  if (!taken.has(wanted)) return wanted;
+  const dot = bare.lastIndexOf('.');
+  const stem = dot > 0 ? bare.slice(0, dot) : bare;
+  const suffix = dot > 0 ? bare.slice(dot) : '';
+  for (let n = 2; ; n += 1) {
+    const candidate = `@${stem}-${n}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/**
+ * Add a picture with bytes already in hand, at the caret.
+ *
+ * Used by every source: a paste, a dropped file, the file dialog, and each
+ * photo the broker fetched.
+ */
+function addImagePart({ name, mime, dataUrl }) {
+  const part = {
+    token: uniqueToken(name),
+    mime: mime || 'image/png',
+    name: name || 'image',
+    dataUrl,
+  };
+  parts.push(part);
+  // A picture takes its own line; the space after it is where the caret goes so
+  // typing continues below it.
+  insertAtCaret(chipNode(part), true);
+  sendParts();
+}
+
+function readAsDataUrl(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addImageFile(file) {
+  const dataUrl = await readAsDataUrl(file);
+  if (!dataUrl) return;
+  const mime = file.type || 'image/png';
+  const extension = (mime.split('/')[1] || 'png').replace('+xml', '');
+  const name =
+    file.name && file.name !== 'image.png' ? file.name : `pasted-image-${Date.now()}.${extension}`;
+  addImagePart({ name, mime, dataUrl });
+}
+
+async function addImageFiles(files) {
+  for (const file of files) await addImageFile(file);
+  query.focus();
+}
+
+/** Forget every picture, e.g. after a programmatic text replacement. */
+function clearParts() {
+  parts = [];
+  sendParts();
+}
+
+/* ----------------------------- google photos ----------------------------- */
+
+function setStatus(text, bad = false) {
+  statusLine.hidden = !text;
+  statusLine.textContent = text || '';
+  statusLine.classList.toggle('bad', Boolean(text) && bad);
+  reportSize();
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Google's `/autoclose` picker, so the browser tab finishes by itself. */
+function withAutoclose(uri) {
+  const [pathPart, search] = String(uri).split('?');
+  return `${(pathPart || uri).replace(/\/$/, '')}/autoclose${search ? `?${search}` : ''}`;
+}
+
+async function photosCall(method, path, json) {
+  return window.launcher.photos({ method, path, json });
+}
+
+async function photosAvailable() {
+  try {
+    const status = await photosCall('GET', '/photos-api/status');
+    photosButton.hidden = false;
+    photosButton.title = status?.configured
+      ? 'Attach from Google Photos (Ctrl+Shift+I)'
+      : 'Attach from Google Photos (no Google OAuth client found)';
+    return status;
+  } catch {
+    photosButton.hidden = true;
+    return null;
+  }
+}
+
+/**
+ * The whole gesture: consent if needed, pick in the browser, attach here.
+ *
+ * The picker page belongs in a real tab, so the sign-in and the picking open in
+ * the user's browser; this window polls the broker and drops each picked photo
+ * at the caret.
+ */
+async function pickPhotos() {
+  if (photosBusy) {
+    photosCancelled = true;
+    setStatus('Cancelling Google Photos…');
+    return;
+  }
+  photosBusy = true;
+  photosCancelled = false;
+  photosButton.title = 'Cancel Google Photos';
+  let session = null;
+  try {
+    let status = await photosCall('GET', '/photos-api/status');
+    if (!status) throw new Error('The Google Photos broker is not running.');
+    if (!status.configured) throw new Error('No Google OAuth client was found for Google Photos.');
+    if (!status.authorized) {
+      const { url } = await photosCall('GET', '/photos-api/auth-url');
+      await window.launcher.openExternal(url);
+      setStatus('Waiting for the Google sign-in…');
+      const deadline = Date.now() + 3 * 60 * 1000;
+      let authorized = false;
+      while (Date.now() < deadline) {
+        if (photosCancelled) return;
+        await sleep(1500);
+        const next = await photosCall('GET', '/photos-api/status').catch(() => null);
+        if (next?.authorized) {
+          authorized = true;
+          break;
+        }
+      }
+      if (!authorized) throw new Error('The Google sign-in was not completed. Nothing was attached.');
+    }
+
+    session = await photosCall('POST', '/photos-api/sessions', {});
+    await window.launcher.openExternal(withAutoclose(session.pickerUri));
+    setStatus('Pick photos in the browser…');
+
+    const interval = Math.max(1000, session.pollIntervalMs || 3000);
+    let items = [];
+    for (;;) {
+      if (photosCancelled) return;
+      await sleep(interval);
+      const state = await photosCall(
+        'GET',
+        `/photos-api/sessions/${encodeURIComponent(session.id)}`,
+      );
+      if (state?.mediaItemsSet) {
+        const result = await photosCall(
+          'GET',
+          `/photos-api/sessions/${encodeURIComponent(session.id)}/items`,
+        );
+        items = Array.isArray(result?.items) ? result.items : [];
+        break;
+      }
+    }
+
+    if (photosCancelled) return;
+    const photos = items.filter(
+      (item) => item.type === 'PHOTO' || String(item.mimeType || '').startsWith('image/'),
+    );
+    if (photos.length) setStatus('Attaching the picked photos…');
+    for (const item of photos) {
+      if (photosCancelled) return;
+      const bytes = await photosCall('GET', item.contentUrl);
+      addImagePart({
+        name: item.filename || `google-photos-${item.id}`,
+        mime: bytes?.mime || item.mimeType,
+        dataUrl: `data:${bytes?.mime || item.mimeType};base64,${bytes?.base64 || ''}`,
+      });
+    }
+    const skipped = items.length - photos.length;
+    setStatus(
+      skipped
+        ? `Attached ${photos.length} photo${photos.length === 1 ? '' : 's'}; ${skipped} video${skipped === 1 ? ' was' : 's were'} left out.`
+        : '',
+    );
+  } catch (err) {
+    if (!photosCancelled) setStatus(err?.message || String(err), true);
+    else setStatus('');
+  } finally {
+    photosBusy = false;
+    photosCancelled = false;
+    photosButton.title = 'Attach from Google Photos (Ctrl+Shift+I)';
+    if (session) {
+      await photosCall(
+        'DELETE',
+        `/photos-api/sessions/${encodeURIComponent(session.id)}`,
+      ).catch(() => null);
+    }
+  }
+}
+
+/* ------------------------------- picker ---------------------------------- */
+
+/** The part of a path worth searching: the folder and its two parents. */
+function searchablePath(directory) {
+  return String(directory).replace(/\/+$/, '').split('/').slice(-3).join('/').toLowerCase();
 }
 
 function displayName(project) {
@@ -88,13 +439,6 @@ function setTag(next, { notify = true } = {}) {
 function clearTag() {
   setTag(null);
   reportSize();
-}
-
-/* ------------------------------- picker ---------------------------------- */
-
-/** The part of a path worth searching: the folder and its two parents. */
-function searchablePath(directory) {
-  return String(directory).replace(/\/+$/, '').split('/').slice(-3).join('/').toLowerCase();
 }
 
 function matchScore(project, needle) {
@@ -266,12 +610,82 @@ query.addEventListener('keydown', (event) => {
     return;
   }
 
+  // Ctrl+I / Ctrl+Shift+I: the two sources that are not a paste or a drop.
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'i') {
+    event.preventDefault();
+    if (event.shiftKey) void pickPhotos();
+    else fileInput.click();
+    return;
+  }
+
   // The tag is the first thing in the field, so Backspace on an empty query
   // removes it, as select2 does.
-  if (event.key === 'Backspace' && query.value === '' && currentTag) {
+  if (event.key === 'Backspace' && serialize() === '' && parts.length === 0 && currentTag) {
     event.preventDefault();
     clearTag();
   }
+});
+
+query.addEventListener('paste', (event) => {
+  const data = event.clipboardData;
+  if (!data) return;
+  const files = [];
+  for (let i = 0; i < data.items.length; i += 1) {
+    const item = data.items[i];
+    if (item.kind !== 'file') continue;
+    const file = item.getAsFile();
+    if (file && file.type.startsWith('image/')) files.push(file);
+  }
+  if (files.length) {
+    event.preventDefault();
+    void addImageFiles(files);
+    return;
+  }
+  const text = data.getData('text/plain');
+  if (text) {
+    event.preventDefault();
+    insertAtCaret(document.createTextNode(text));
+  }
+});
+
+document.addEventListener('dragover', (event) => {
+  event.preventDefault();
+});
+document.addEventListener('drop', (event) => {
+  event.preventDefault();
+  const range = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+  if (range && query.contains(range.startContainer)) {
+    savedRange = range.cloneRange();
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+  }
+  const files = Array.from(event.dataTransfer?.files || []).filter((file) =>
+    file.type.startsWith('image/'),
+  );
+  if (files.length) void addImageFiles(files);
+});
+
+document.addEventListener('selectionchange', () => {
+  const selection = window.getSelection();
+  if (!selection || !selection.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (query.contains(range.startContainer)) savedRange = range.cloneRange();
+});
+
+// Clicking a button moves focus to it; keep the caret where it was instead.
+for (const button of [attachButton, photosButton]) {
+  button.addEventListener('mousedown', (event) => event.preventDefault());
+}
+attachButton.addEventListener('click', () => fileInput.click());
+photosButton.addEventListener('click', () => void pickPhotos());
+fileInput.addEventListener('change', () => {
+  const files = Array.from(fileInput.files || []);
+  fileInput.value = '';
+  if (files.length) void addImageFiles(files);
+  else query.focus();
 });
 
 pickerInput.addEventListener('input', applyFilter);
@@ -319,13 +733,14 @@ tagRemove.addEventListener('click', () => {
   placeCaretAtEnd();
 });
 
-// Shift+Enter inserts a newline (handled by the textarea); the main process
-// intercepts plain Enter, Escape, Ctrl+Space and the configured bindings.
+// Shift+Enter inserts a newline (handled by the contenteditable); the main
+// process intercepts plain Enter, Escape, Ctrl+Space and the configured bindings.
 
 window.launcher.onSetQuery((text) => {
-  query.value = text;
+  query.replaceChildren();
+  if (text) query.append(document.createTextNode(text));
+  clearParts();
   placeCaretAtEnd();
-  sendQuery();
   reportSize();
 });
 
@@ -356,4 +771,6 @@ document.fonts.ready.then(reportSize);
 
 // Focus the field as soon as the page is usable, even before the first show.
 query.focus();
+placeCaretAtEnd();
 reportSize();
+void photosAvailable();
