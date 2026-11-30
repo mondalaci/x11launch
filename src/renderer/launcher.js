@@ -81,13 +81,14 @@ function reportSize() {
  *
  * A chip contributes its token instead of its (invisible) contents, so the
  * prompt's text and the visible words are the same thing apart from the one
- * token per picture.
+ * token per picture. Placeholder characters that give a leading picture a line
+ * of its own are dropped: they hold a caret, not words.
  */
 function serialize() {
   let text = '';
   const walk = (node) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      text += node.textContent || '';
+      text += (node.textContent || '').replace(/\u200b/g, '');
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -151,6 +152,24 @@ function placeCaretAtEnd() {
   savedRange = range.cloneRange();
 }
 
+/**
+ * Give a picture that has no words above it an empty line to put the caret on.
+ *
+ * A picture is a block: the caret cannot sit directly before it unless a line
+ * box leads to it, so a leading picture would be impossible to type above.
+ * A zero-width space is that invisible line; the serializer drops it.
+ */
+function ensureLineBefore(node) {
+  const prev = node.previousSibling;
+  const empty = !prev || (prev.nodeType === Node.TEXT_NODE && prev.data === '');
+  const atom =
+    prev &&
+    prev.nodeType === Node.ELEMENT_NODE &&
+    (prev.dataset.kind === 'image' || prev.tagName === 'BR');
+  if (!empty && !atom) return;
+  node.before(document.createTextNode('\u200b'));
+}
+
 /** Put a node at the caret; `trailing` adds the space a chip needs after it. */
 function insertAtCaret(node, trailing = false) {
   const range = currentRange();
@@ -161,6 +180,7 @@ function insertAtCaret(node, trailing = false) {
   fragment.append(node);
   if (tail) fragment.append(tail);
   range.insertNode(fragment);
+  if (node.dataset && node.dataset.kind === 'image') ensureLineBefore(node);
   const after = document.createRange();
   if (tail) after.setStart(tail, 1);
   else after.setStartAfter(node);
