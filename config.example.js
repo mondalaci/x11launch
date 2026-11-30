@@ -17,24 +17,25 @@ module.exports = ({ shortcut, submit, historyPrev, historyNext }) => {
   // URLs starting with http(s):// so they are never mistaken for an option.
   const open = (url) => `xdg-open "${url}"`;
 
-  // The chat is an opencode project. Naming the project explicitly makes the
-  // shortcut land where it says, instead of wherever the chat app last
-  // remembered; `?project=` scopes one visit without moving that memory.
+  // The chats project is an opencode project under
+  // ~/.local/share/opencode-projects. Naming the project explicitly makes the
+  // shortcut land where it says, instead of wherever the app last remembered.
   // %p is the tagged project, or the fourth argument's directory when the
   // input carries no project tag.
   const PROJECTS = `${homedir()}/.local/share/opencode-projects`;
   const CHATS = `${PROJECTS}/chats`;
-  const CHAT = open(`http://chat.localhost?project=%p&query=%s&submit=1`);
 
-  // %w = X11 window that had focus before the launcher opened.
-  // Ctrl+Enter: send to the chat, then restore focus to the pre-launcher window
-  // (so the new browser tab opens in the background instead of stealing focus).
-  shortcut(
-    'Control+Return',
-    'WID=%w; ' + CHAT + ' & sleep 0.2; xdotool windowactivate "$WID"',
-    'chat',
-    CHATS,
-  );
+  // Studio is the desktop client, and it listens for handoffs on a fixed
+  // loopback port. `%i` is a JSON file the launcher writes for this act: the
+  // project, the prompt and every picture pasted into it, anchored between the
+  // words they were placed between. The text-only `?directory=&query=` form
+  // still works, but the body is what carries images.
+  const handoff = (params = '') =>
+    `curl -fsS -o /dev/null -m 5 -X POST -H "content-type: application/json" --data-binary "@%i" "http://127.0.0.1:45998/handoff${params}"`;
+
+  // Ctrl+Enter: hand over the same prompt as Enter, but ask Studio to stay
+  // where it is, so the window that had focus keeps it.
+  shortcut('Control+Return', handoff('?background=1'), 'studio', CHATS);
   shortcut('Alt+A', open('https://www.aliexpress.com/wholesale?SearchText=%s'), 'aliexpress');
   shortcut('Alt+G', open('https://www.google.com/search?q=%s'), 'google');
   shortcut('Alt+I', open('https://www.google.com/search?tbm=isch&q=%s'), 'images');
@@ -42,9 +43,10 @@ module.exports = ({ shortcut, submit, historyPrev, historyNext }) => {
   shortcut('Alt+W', open('https://en.wikipedia.org/wiki/Special:Search?search=%s'), 'wikipedia');
   shortcut('Alt+Y', open('https://www.youtube.com/results?search_query=%s'), 'youtube');
 
-  // Plain Enter: send to the chat (the chat app auto-submits the query on load),
-  // or to the project tagged with Tab.
-  submit(CHAT, 'chat', CHATS);
+  // Plain Enter: start a conversation in the tagged project (or the chats
+  // project when there is no tag) in the running Studio window, which comes
+  // forward to show it.
+  submit(handoff(), 'studio', CHATS);
 
   // Ctrl+P / Ctrl+N step backward / forward through the launcher's query
   // history, replacing the input field with the remembered query (use a

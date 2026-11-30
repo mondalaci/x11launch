@@ -118,7 +118,7 @@ const RUNTIME_DIR = (process.env.XDG_RUNTIME_DIR || '').trim() || os.tmpdir();
 const HANDOFF_DIR = path.join(RUNTIME_DIR, 'x11launch-handoff');
 let handoffPath = null;
 
-/** The Google Photos broker the web chat supervises. */
+/** The Google Photos broker the Studio hosts. */
 const PHOTOS_BASE = `http://127.0.0.1:${Number(process.env.PHOTOS_BROKER_PORT) || 4174}`;
 const PHOTOS_PREFIX = '/photos-api/';
 
