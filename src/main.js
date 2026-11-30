@@ -1,0 +1,649 @@
+'use strict';
+
+// Electron launcher: query window, tray icon, global Ctrl+Space, config-driven
+// shortcuts, Alt-held hint bar and in-memory query history. X11-oriented.
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  globalShortcut,
+  ipcMain,
+  screen,
+} = require('electron');
+
+const {
+  BUILTIN_HISTORY_NEXT,
+  BUILTIN_HISTORY_PREV,
+  loadConfig,
+} = require('./config');
+const {
+  acceleratorLabel,
+  isAltKeyInput,
+  matchesInput,
+  normalizeKey,
+} = require('./keys');
+const { expandCommand, runCommand } = require('./command');
+const { QueryHistory } = require('./history');
+
+const WIDTH = 720;
+const INITIAL_HEIGHT = 200;
+const MIN_HEIGHT = 80;
+
+const TRAY_PNG = path.join(__dirname, '..', 'assets', 'tray.png');
+const HOTKEY = 'Control+Space';
+
+const DEBUG = /^(1|true|yes|on)$/i.test((process.env.X11LAUNCH_DEBUG || '').trim());
+const ARGS = new Set(process.argv.slice(1).filter((arg) => arg.startsWith('--')));
+const NO_HOTKEY = ARGS.has('--no-hotkey');
+const NO_SINGLETON = ARGS.has('--no-singleton');
+const SHOW_ON_START = ARGS.has('--show');
+
+const APP_ICON = fs.existsSync(TRAY_PNG) ? TRAY_PNG : undefined;
+
+logDebug('argv', process.argv, 'flags', [...ARGS]);
+
+app.setName('x11launch');
+// Keep Electron's caches out of ~/.config/x11launch, where the user config lives.
+app.setPath(
+  'userData',
+  path.join(
+    (process.env.XDG_CACHE_HOME || '').trim() || path.join(os.homedir(), '.cache'),
+    'x11launch',
+  ),
+);
+// Needed for transparent windows on Linux/X11.
+app.commandLine.appendSwitch('enable-transparent-visuals');
+// Software rendering is plenty for a text launcher and avoids libgbm/DRM
+// failures when started as a background daemon.
+app.disableHardwareAcceleration();
+
+let launcher = null;
+let launcherReady = Promise.resolve();
+let hints = null;
+let tray = null;
+let quitting = false;
+let hotkeyRegistered = false;
+
+let bindings = [];
+let currentQuery = '';
+let preLauncherWid = null;
+
+let hintsText = '';
+let hintsSize = { width: 900, height: 44 };
+
+const history = new QueryHistory();
+
+function logDebug(...parts) {
+  if (!DEBUG) return;
+  const now = new Date();
+  const stamp =
+    now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+  console.error(`${stamp} [x11launch]`, ...parts);
+}
+
+// ---------------------------------------------------------------------------
+// Singleton: a pid lockfile in XDG_RUNTIME_DIR, with takeover of a prior
+// instance (pm2 can spawn the replacement while the old child is still alive).
+// ---------------------------------------------------------------------------
+
+const LOCK_PATH = path.join(
+  (process.env.XDG_RUNTIME_DIR || '').trim() || os.tmpdir(),
+  `x11launch-${typeof process.getuid === 'function' ? process.getuid() : 0}.lock`,
+);
+let lockFd = null;
+let displacedLiveInstance = false;
+
+function readLockPid() {
+  try {
+    const value = Number.parseInt(fs.readFileSync(LOCK_PATH, 'utf8').trim(), 10);
+    return Number.isInteger(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function acquireSingleton(timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  const sigkillAfter = Date.now() + Math.max(timeoutMs - 1000, 500);
+  let lastSignaled = 0;
+
+  for (;;) {
+    try {
+      const fd = fs.openSync(LOCK_PATH, 'wx', 0o600);
+      fs.writeSync(fd, String(process.pid));
+      logDebug('singleton: acquired', LOCK_PATH, 'pid', process.pid);
+      return { fd, displacedLive: displacedLiveInstance };
+    } catch (err) {
+      if (err.code !== 'EEXIST') {
+        // Unusable runtime dir: run without singleton enforcement.
+        console.error(`x11launch: singleton lock unavailable (${err.message}); continuing`);
+        return { fd: null, displacedLive: displacedLiveInstance };
+      }
+    }
+
+    const pid = readLockPid();
+    if (pid > 0 && pid !== process.pid && pidAlive(pid)) {
+      displacedLiveInstance = true;
+      const signal = Date.now() >= sigkillAfter ? 'SIGKILL' : 'SIGTERM';
+      try {
+        process.kill(pid, signal);
+        if (pid !== lastSignaled || signal === 'SIGKILL') {
+          logDebug('singleton: sent', signal, 'to prior pid', pid);
+          lastSignaled = pid;
+        }
+      } catch (err) {
+        if (err.code === 'EPERM') {
+          throw new Error(
+            `prior instance pid=${pid} is owned by another user; cannot take over (${err.message})`,
+          );
+        }
+      }
+    } else if (pid > 0) {
+      // Stale pidfile.
+      try {
+        if (readLockPid() === pid) fs.unlinkSync(LOCK_PATH);
+      } catch {
+        /* raced with another starter */
+      }
+    } else {
+      try {
+        fs.unlinkSync(LOCK_PATH);
+      } catch {
+        /* raced with another starter */
+      }
+    }
+
+    if (Date.now() >= deadline) {
+      throw new Error('timed out waiting for the prior instance to release the singleton lock');
+    }
+    sleepSync(150);
+  }
+}
+
+function releaseSingleton() {
+  if (lockFd === null) return;
+  try {
+    if (readLockPid() === process.pid) fs.unlinkSync(LOCK_PATH);
+  } catch {
+    /* already gone */
+  }
+  try {
+    fs.closeSync(lockFd);
+  } catch {
+    /* already closed */
+  }
+  lockFd = null;
+}
+
+if (!NO_SINGLETON) {
+  try {
+    ({ fd: lockFd, displacedLive: displacedLiveInstance } = acquireSingleton());
+  } catch (err) {
+    console.error(`x11launch: ${err.message}`);
+    process.exit(1);
+  }
+}
+
+process.on('exit', releaseSingleton);
+
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
+
+function reloadConfig({ initial = false } = {}) {
+  try {
+    const config = loadConfig();
+    bindings = config.bindings;
+    console.error(
+      `x11launch: config: ${config.path} (${config.source}); ${bindings.length} shortcuts`,
+    );
+    updateHints();
+    logDebug('bindings', bindings.map((b) => `${b.accelerator} -> ${b.kind}`));
+    return true;
+  } catch (err) {
+    if (initial) {
+      console.error(`x11launch: ${err.message}`);
+    } else {
+      console.error(`x11launch: reload config failed: ${err.message}`);
+    }
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Windows
+// ---------------------------------------------------------------------------
+
+function displayUnderCursor() {
+  return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+}
+
+function focusLauncher() {
+  if (!launcher || !launcher.isVisible()) return;
+  launcher.focus();
+  launcher.webContents.focus();
+  launcher.webContents.send('focus-query');
+  logDebug('launcher focused');
+}
+
+function centerLauncher(height = INITIAL_HEIGHT) {
+  if (!launcher) return;
+  const { workArea } = displayUnderCursor();
+  const h = Math.min(Math.max(Math.ceil(height), MIN_HEIGHT), workArea.height);
+  launcher.setBounds({
+    x: Math.round(workArea.x + (workArea.width - WIDTH) / 2),
+    y: Math.round(workArea.y + (workArea.height - h) / 2),
+    width: WIDTH,
+    height: h,
+  });
+}
+
+function applyLauncherHeight(height) {
+  if (!launcher || !Number.isFinite(height)) return;
+  const { workArea } = displayUnderCursor();
+  const h = Math.min(Math.max(Math.ceil(height), MIN_HEIGHT), workArea.height);
+  const bounds = launcher.getBounds();
+  let y = bounds.y;
+  if (y + h > workArea.y + workArea.height) {
+    y = workArea.y + workArea.height - h;
+  }
+  launcher.setBounds({
+    x: bounds.x,
+    y: Math.max(workArea.y, y),
+    width: WIDTH,
+    height: h,
+  });
+  logDebug('launcher height ->', h);
+}
+
+function createLauncher() {
+  launcher = new BrowserWindow({
+    width: WIDTH,
+    height: INITIAL_HEIGHT,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: false,
+    hasShadow: false,
+    title: 'x11launch',
+    icon: APP_ICON,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      spellcheck: false,
+      devTools: DEBUG,
+    },
+  });
+
+  launcher.setMenu(null);
+
+  launcher.on('close', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    hideLauncher();
+  });
+
+  launcher.webContents.on('before-input-event', onLauncherInput);
+
+  launcherReady = new Promise((resolve) => {
+    const done = () => resolve();
+    launcher.webContents.once('did-finish-load', done);
+    launcher.webContents.once('did-fail-load', done);
+  });
+
+  launcher.webContents.on('did-finish-load', () => {
+    if (launcher) launcher.webContents.send('measure');
+  });
+
+  launcher.loadFile(path.join(__dirname, 'renderer', 'launcher.html'));
+}
+
+function createHintsWindow() {
+  hints = new BrowserWindow({
+    width: 1200,
+    height: 80,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    focusable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    type: 'notification',
+    title: 'x11launch hints',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-hints.js'),
+      contextIsolation: true,
+      sandbox: true,
+      spellcheck: false,
+      devTools: DEBUG,
+    },
+  });
+
+  hints.setMenu(null);
+  hints.setAlwaysOnTop(true, 'floating');
+  hints.setIgnoreMouseEvents(true);
+  hints.on('close', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    hints.hide();
+  });
+
+  hints.webContents.on('did-finish-load', () => {
+    hints.webContents.send('set-text', hintsText);
+  });
+
+  hints.loadFile(path.join(__dirname, 'renderer', 'hints.html'));
+}
+
+function positionHints() {
+  if (!hints) return;
+  const { workArea } = displayUnderCursor();
+  const width = Math.min(Math.max(1, hintsSize.width), workArea.width);
+  const height = Math.min(Math.max(1, hintsSize.height), workArea.height);
+  hints.setBounds({
+    x: Math.round(workArea.x + (workArea.width - width) / 2),
+    y: workArea.y + workArea.height - height,
+    width,
+    height,
+  });
+}
+
+function showHints() {
+  if (!hints || !hintsText) return;
+  positionHints();
+  if (!hints.isVisible()) {
+    hints.showInactive();
+    logDebug('hints shown');
+  }
+}
+
+function hideHints() {
+  if (hints && hints.isVisible()) {
+    hints.hide();
+    logDebug('hints hidden');
+  }
+}
+
+function updateHints() {
+  hintsText = bindings
+    .map((binding) => {
+      const label = acceleratorLabel(binding.accel);
+      return binding.dest ? `${label} ${binding.dest}` : label;
+    })
+    .join('   \u00b7   ');
+  if (hints && !hints.webContents.isLoading()) {
+    hints.webContents.send('set-text', hintsText);
+  }
+}
+
+function preLauncherWindowId() {
+  try {
+    const output = execFileSync('xdotool', ['getactivewindow'], {
+      encoding: 'utf8',
+      timeout: 1000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return /^\d+$/.test(output) ? output : null;
+  } catch (err) {
+    logDebug('xdotool getactivewindow:', err.message);
+    return null;
+  }
+}
+
+async function showLauncher({ fromHotkey = false } = {}) {
+  if (!launcher) return;
+  await launcherReady;
+  if (quitting) return;
+  if (launcher.isVisible()) {
+    focusLauncher();
+    return;
+  }
+
+  // Capture who had focus before we steal it, and start history navigation at
+  // the draft slot.
+  preLauncherWid = preLauncherWindowId();
+  history.resetNavigation();
+  hideHints();
+
+  centerLauncher(launcher.getBounds().height);
+  launcher.show();
+
+  if (fromHotkey) {
+    // Let the X grab's keypress finish before the field takes focus.
+    setTimeout(focusLauncher, 150);
+  } else {
+    focusLauncher();
+  }
+  logDebug(`show fromHotkey=${fromHotkey} preLauncherWid=${preLauncherWid}`);
+}
+
+function hideLauncher() {
+  if (!launcher) return;
+  hideHints();
+  launcher.hide();
+  logDebug('launcher hidden');
+}
+
+function toggleLauncher() {
+  if (!launcher) return;
+  if (launcher.isVisible()) hideLauncher();
+  else showLauncher({ fromHotkey: true });
+}
+
+function setQuery(text) {
+  currentQuery = text;
+  if (launcher) launcher.webContents.send('set-query', text);
+}
+
+// ---------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------
+
+function isCtrlSpace(input) {
+  return Boolean(input.control) && normalizeKey(input.key) === ' ';
+}
+
+function onLauncherInput(event, input) {
+  if (input.type === 'keyUp') {
+    if (isAltKeyInput(input)) hideHints();
+    return;
+  }
+  if (input.type !== 'keyDown') return;
+
+  if (isAltKeyInput(input)) {
+    showHints();
+    return;
+  }
+
+  // Ctrl+Space is owned by the global shortcut: consume the event so the
+  // field never sees it (and so hide/show never toggles twice).
+  if (isCtrlSpace(input)) {
+    event.preventDefault();
+    if (!hotkeyRegistered) hideLauncher();
+    return;
+  }
+
+  const key = normalizeKey(input.key);
+  if (key === 'escape') {
+    event.preventDefault();
+    hideLauncher();
+    return;
+  }
+
+  for (const binding of bindings) {
+    if (matchesInput(binding.accel, input)) {
+      logDebug('binding', binding.accelerator, 'kind', binding.kind);
+      event.preventDefault();
+      activateBinding(binding);
+      return;
+    }
+  }
+
+  if (key === 'enter' && !input.shift) {
+    // No Return binding: Enter just clears and hides, as in the GTK version.
+    logDebug('Enter without a binding -> clear and hide');
+    event.preventDefault();
+    setQuery('');
+    hideLauncher();
+  }
+}
+
+function activateBinding(binding) {
+  if (binding.kind === 'builtin') {
+    if (binding.payload === BUILTIN_HISTORY_PREV) {
+      const text = history.prev(currentQuery);
+      if (text !== null) setQuery(text);
+    } else if (binding.payload === BUILTIN_HISTORY_NEXT) {
+      const text = history.next();
+      if (text !== null) setQuery(text);
+    } else {
+      logDebug('unknown builtin action', binding.payload);
+    }
+    return;
+  }
+
+  history.record(currentQuery);
+  const line = expandCommand(binding.payload, {
+    query: currentQuery,
+    preLauncherWid,
+  });
+  runCommand(line);
+
+  setQuery('');
+  hideLauncher();
+}
+
+// ---------------------------------------------------------------------------
+// Tray / hotkey / lifecycle
+// ---------------------------------------------------------------------------
+
+function createTray() {
+  if (!fs.existsSync(TRAY_PNG)) {
+    console.error(`x11launch: tray icon missing (${TRAY_PNG}); tray disabled`);
+    return;
+  }
+  try {
+    tray = new Tray(TRAY_PNG);
+  } catch (err) {
+    console.error(`x11launch: tray disabled: ${err.message}`);
+    return;
+  }
+  tray.setToolTip('x11launch');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open x11launch', click: () => showLauncher() },
+      { label: 'Reload config', click: () => reloadConfig() },
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() },
+    ]),
+  );
+  tray.on('click', () => showLauncher());
+}
+
+function registerHotkey() {
+  if (NO_HOTKEY) {
+    logDebug('global hotkey disabled by --no-hotkey');
+    return;
+  }
+  try {
+    hotkeyRegistered = globalShortcut.register(HOTKEY, toggleLauncher);
+  } catch (err) {
+    hotkeyRegistered = false;
+    logDebug('globalShortcut.register failed:', err.message);
+  }
+  if (!hotkeyRegistered) {
+    console.error(
+      'x11launch: could not bind Ctrl+Space (X11 only; conflict or Wayland).',
+    );
+  }
+}
+
+ipcMain.on('query-changed', (event, text) => {
+  if (launcher && event.sender === launcher.webContents) {
+    currentQuery = String(text);
+  }
+});
+
+ipcMain.on('launcher-size', (event, size) => {
+  if (launcher && event.sender === launcher.webContents && size) {
+    applyLauncherHeight(Number(size.height));
+  }
+});
+
+ipcMain.on('launcher-blur', () => {
+  hideHints();
+});
+
+ipcMain.on('hints-size', (event, size) => {
+  if (!hints || event.sender !== hints.webContents || !size) return;
+  if (Number.isFinite(size.width) && Number.isFinite(size.height)) {
+    // +2 keeps a subpixel-rounded text run from wrapping after the window shrinks.
+    hintsSize = { width: Math.ceil(size.width) + 2, height: Math.ceil(size.height) };
+    logDebug('hints size', hintsSize);
+    if (hints.isVisible()) positionHints();
+  }
+});
+
+app.on('before-quit', () => {
+  quitting = true;
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  releaseSingleton();
+});
+
+app.on('window-all-closed', () => {
+  // Windows are hidden, not closed; keep the process (and hotkey) alive.
+});
+
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, () => app.quit());
+}
+
+app.whenReady().then(() => {
+  reloadConfig({ initial: true });
+  createLauncher();
+  createHintsWindow();
+  createTray();
+  registerHotkey();
+
+  if (SHOW_ON_START || displacedLiveInstance) {
+    showLauncher();
+  }
+});

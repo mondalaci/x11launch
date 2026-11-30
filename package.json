@@ -1,0 +1,29 @@
+{
+  "name": "x11launch",
+  "version": "0.2.0",
+  "description": "Minimal Electron launcher (query UI, tray, Ctrl+Space) for X11",
+  "main": "src/main.js",
+  "bin": {
+    "x11launch": "bin/x11launch.js"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test"
+  },
+  "keywords": [
+    "launcher",
+    "x11",
+    "electron"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mondalaci/x11launch.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "electron": "^45.5.0"
+  }
+}

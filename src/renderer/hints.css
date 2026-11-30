@@ -1,0 +1,23 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+.bar {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 1200px;
+  padding: 8px 16px;
+  border-radius: 10px 10px 0 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 0;
+  background: rgba(0, 0, 0, 0.72);
+  color: rgba(255, 255, 255, 0.9);
+  font-family: Sans, system-ui, "Cantarell", "Ubuntu", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+}

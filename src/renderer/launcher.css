@@ -1,0 +1,79 @@
+:root {
+  color-scheme: light dark;
+  --shell-bg: #ffffff;
+  --shell-fg: #1d1d1d;
+  --shell-border: rgba(0, 0, 0, 0.42);
+  --shadow: rgba(0, 0, 0, 0.2);
+  --scrollbar-thumb: rgba(0, 0, 0, 0.28);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shell-bg: #2c2c2c;
+    --shell-fg: #f2f2f2;
+    --shell-border: rgba(255, 255, 255, 0.32);
+    --shadow: rgba(0, 0, 0, 0.45);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.3);
+  }
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+/* Transparent room for the shell's box-shadow; keep it above the blur radius. */
+.gutter {
+  padding: 64px;
+}
+
+.shell {
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--shell-border);
+  box-shadow: 0 2px 14px var(--shadow);
+  background: var(--shell-bg);
+  color: var(--shell-fg);
+  padding: 4px;
+}
+
+#query {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 600px;
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  /* Grow with the content; scroll only once the height cap is reached. */
+  overflow-y: hidden;
+  background: transparent;
+  color: inherit;
+  font-family: Sans, system-ui, "Cantarell", "Ubuntu", sans-serif;
+  font-size: 21px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+#query.scrollable {
+  overflow-y: auto;
+}
+
+#query.scrollable::-webkit-scrollbar {
+  width: 8px;
+}
+
+#query.scrollable::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#query.scrollable::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--scrollbar-thumb);
+}

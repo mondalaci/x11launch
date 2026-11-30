@@ -1,8 +1,4 @@
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-*.egg-info/
+node_modules/
 dist/
 build/
-node_modules/
+*.log

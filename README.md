@@ -1,13 +1,14 @@
 # x11launch
 
-Minimal GTK 3 launcher: a small query window, optional system tray entry, and a global **Ctrl+Space** hotkey to raise it. Geared toward an **X11** stack (Keybinder); on Wayland the hotkey may be unavailable.
+Minimal Electron launcher: a small query window, an optional tray entry, and a global **Ctrl+Space** hotkey to raise it. Geared toward an **X11** stack; on Wayland the global hotkey may be unavailable.
 
 ## Requirements
 
-- **Python** 3.10+
-- **GTK 3** and **PyGObject** (e.g. Debian/Ubuntu: `gir1.2-gtk-3.0`, `python3-gi`)
-- Optional: **Keybinder 3** (`gir1.2-keybinder-3.0`) for global Ctrl+Space
-- Optional: **AppIndicator** / Ayatana (`gir1.2-ayatanaappindicator3-0.1` or equivalent) for the tray icon
+- **Node.js** 20+
+- **Electron** (installed as a dependency; `npm install` fetches it)
+- An **X11** session for the global hotkey
+- **`xdotool`** for `%w` (the pre-launcher window id) and focus restoration in the default config
+- **`xdg-open`** for the default config's shortcuts
 
 ## Install
 
@@ -16,53 +17,86 @@ Repository: [github.com/mondalaci/x11launch](https://github.com/mondalaci/x11lau
 From the repository root:
 
 ```bash
-pip install .
+npm install
+npm start
 ```
 
-This installs the `x11launch` console script. You can also run without installing:
+To get an `x11launch` command, link the package:
 
 ```bash
-python -m x11launch
+npm link
+```
+
+or install it globally with `npm install -g .`.
+
+Run it in the background with **pm2** (the hotkey lives for the process lifetime):
+
+```bash
+pm2 start ./bin/x11launch.js --name x11launch --interpreter node
+pm2 save
 ```
 
 ## Usage
 
-- **Ctrl+Space** (global): show the launcher and focus the query field (X11 + Keybinder).
-- **Escape** or **Ctrl+Space** (while focused): hide the launcher.
-- **Enter**: if the loaded config defines **`submit(…)`** (or **`shortcut("Return", …)`**), that command runs; with no user config, the bundled example supplies **`submit`**. Otherwise Enter clears the field and hides the launcher.
+- **Ctrl+Space** (global): show the launcher and focus the query field (X11). While the launcher is focused it hides it again.
+- **Escape**: hide the launcher.
+- **Enter**: if the loaded config defines **`submit(…)`** (or **`shortcut("Return", …)`**), that command runs; with no user config, the bundled default supplies **`submit`**. Otherwise Enter clears the field and hides the launcher.
 - **Shift+Enter**: newline in the query (multi-line input).
-- **Hold Alt**: a click-through hint bar appears along the bottom edge of the screen listing the loaded shortcuts (accelerator + short destination); release Alt to hide it. The destination comes from the third argument of **`shortcut(accelerator, command, dest="…")`** / **`submit(command, dest="…")`**, or is derived from the first URL in the command when omitted.
+- **Hold Alt**: a click-through hint bar appears along the bottom edge of the screen listing the loaded shortcuts (accelerator + short destination); release Alt to hide it. The destination comes from the third argument of **`shortcut(accelerator, command, dest)`** / **`submit(command, dest)`**, or is derived from the first URL in the command when omitted.
 
-If Keybinder is missing or the binding fails, a message is printed to stderr and you can still open the app from the tray (when available) or by running `x11launch` again.
+If the global hotkey cannot be registered (display conflict or Wayland), a message is printed to stderr and you can still open the app from the tray or by running `x11launch` again.
 
 ## Configuration (shortcuts)
 
-**Official config:** `~/.config/x11launch/config.py`, or the path in **`X11LAUNCH_CONFIG`**. If that file **exists**, it is loaded **only** from there (no defaults mixed in).
+**Official config:** `~/.config/x11launch/config.js`, or the path in **`X11LAUNCH_CONFIG`**. If that file exists, it is loaded as the whole config (nothing is merged).
 
-If there is **no** official config file, x11launch loads the bundled **`x11launch/config_example.py`** as the whole config (copy it to `~/.config/x11launch/config.py` when you want to customize).
+If there is no official config file, x11launch loads the bundled **`config.example.js`**. Copy it to `~/.config/x11launch/config.js` when you want to customize.
 
-In the active config file, register keys with **`shortcut(gtk_accelerator, command, dest="")`** and plain **Enter** with **`submit(command, dest="")`**. Accelerators use GTK’s native format (`gtk_accelerator_parse`), e.g. `<Control>l`, `<Alt>F4`. See the [GTK 3 docs](https://docs.gtk.org/gtk3/func.accelerator_parse.html). The optional **`dest`** is the short destination label shown in the Alt-held hint bar at the bottom of the screen; when omitted it is derived from the first URL in the command. A **`shortcut("Return", …)`** overrides **`submit(…)`** if both are present.
+A config is a CommonJS module exporting a function that receives the registration helpers:
+
+```js
+module.exports = ({ shortcut, submit, historyPrev, historyNext }) => {
+  shortcut('Alt+G', 'xdg-open "https://www.google.com/search?q=%s"', 'google');
+  submit('xdg-open "https://example.com/?q=%s"', 'example');
+  historyPrev('Control+P');
+  historyNext('Control+N');
+};
+```
+
+Accelerators use **Electron's format** (`Control+Return`, `Alt+G`, `Control+Space`), not GTK's `<Control>g` strings. The optional **`dest`** is the short label shown in the hint bar; when omitted it is derived from the first URL in the command. An explicit **`shortcut('Return', …)`** overrides **`submit(…)`** if both are present.
 
 Two built-in launcher actions can also be bound from the config (an explicit `shortcut(...)` for the same accelerator wins):
 
-- **`historyPrev(accelerator="<Control>p", dest="prev query")`** — replace the input field with the previous query in history.
-- **`historyNext(accelerator="<Control>n", dest="next query")`** — replace the input field with the next query in history (eventually restoring whatever you were typing before you started navigating).
+- **`historyPrev(accelerator = 'Control+P', dest = 'prev query')`** — replace the input field with the previous query in history.
+- **`historyNext(accelerator = 'Control+N', dest = 'next query')`** — replace the input field with the next query in history (eventually restoring whatever you were typing before you started navigating).
 
-The launcher remembers every query that was sent through a shell binding (e.g. via `submit(…)` or a `shortcut(…)`), deduping consecutive duplicates. History is in-memory only and is cleared when the app exits.
+The launcher remembers every query that was sent through a shell binding (e.g. via `submit(…)` or a `shortcut(…)`), deduping consecutive duplicates. History is in-memory only and is cleared when the app exits. **Reload config** in the tray menu re-reads the config file without restarting.
 
-If **`command`** contains **`%s`**, each is replaced with the query **URL-encoded** (for `http://…?q=…`-style use). **`%w`** is replaced with the X11 window id that had focus **before** the launcher was shown (so you can **`xdotool windowactivate`** back to it; **`$(xdotool getactivewindow)`** inside the command would see the launcher instead). Without placeholders, the command runs unchanged.
+If **`command`** contains **`%s`**, each is replaced with the query **URL-encoded**. **`%w`** is replaced with the X11 window id that had focus **before** the launcher was shown (so you can **`xdotool windowactivate`** back to it; **`$(xdotool getactivewindow)`** inside the command would see the launcher instead). Without placeholders, the command runs unchanged.
 
-Example (see `x11launch/config_example.py`):
+Example (see `config.example.js`):
 
-```python
-shortcut("<Alt>g", 'google-chrome "https://www.google.com/search?q=%s"')
+```js
+shortcut('Alt+G', 'xdg-open "https://www.google.com/search?q=%s"');
 ```
 
 Put **`%s`** only where URL-encoding the typed text is right (usually inside `http://…?…=%s`). A bare **`xdg-open %s`** with a full pasted URL will break, because **`https://`** becomes percent-encoded. The bundled **`submit`** example shows a safe pattern.
 
+### Migrating a Python config
+
+The 0.1 implementation read `config.py`. Recreate it as `config.js` in the same style: replace `def open(url): return f'...'` with an arrow function, drop the type hints, and translate accelerators (`<Control>p` → `Control+P`, `<Alt>g` → `Alt+G`). The helper names and arguments are unchanged.
+
 ## Debugging
 
 Set **`X11LAUNCH_DEBUG=1`** to enable debug logging on stderr.
+
+For development: **`electron . --show`** opens the launcher at startup, **`--no-hotkey`** skips the global grab, and **`--no-singleton`** skips the pid lock. The lock normally replaces a still-running prior instance, so a restart under pm2 can spawn the replacement before the old child has exited.
+
+## Tests
+
+```bash
+npm test
+```
 
 ## License
 

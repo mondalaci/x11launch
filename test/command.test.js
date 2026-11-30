@@ -1,0 +1,32 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+
+const { expandCommand, urlEncode } = require('../src/command');
+
+test('URL-encodes %s like Python quote(safe="")', () => {
+  assert.equal(urlEncode('hello world'), 'hello%20world');
+  assert.equal(urlEncode("a&b=c/d?e!f'g(h)i*j"), 'a%26b%3Dc%2Fd%3Fe%21f%27g%28h%29i%2Aj');
+  assert.equal(urlEncode('https://example.com'), 'https%3A%2F%2Fexample.com');
+  assert.equal(urlEncode('-_.~'), '-_.~');
+});
+
+test('substitutes every %s occurrence', () => {
+  assert.equal(
+    expandCommand('xdg-open "https://x/?q=%s&r=%s"', { query: 'a b' }),
+    'xdg-open "https://x/?q=a%20b&r=a%20b"',
+  );
+});
+
+test('substitutes %w with the pre-launcher window id', () => {
+  assert.equal(
+    expandCommand('WID=%w; xdotool windowactivate "$WID"', { preLauncherWid: '1234' }),
+    'WID=1234; xdotool windowactivate "$WID"',
+  );
+  assert.equal(expandCommand('WID=%w', {}), 'WID=');
+});
+
+test('leaves commands without placeholders untouched', () => {
+  assert.equal(expandCommand('xdotool key ctrl+l', { query: 'ignored' }), 'xdotool key ctrl+l');
+});
