@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const {
   accelId,
   acceleratorLabel,
-  isAltKeyInput,
+  isHintKeyInput,
   matchesInput,
   normalizeKey,
   parseAccelerator,
@@ -64,14 +64,16 @@ test('labels accelerators for the hint bar', () => {
   assert.equal(acceleratorLabel(parseAccelerator('Shift+Up')), 'Shift+Up');
 });
 
-test('normalizes keys and detects the Alt modifier press', () => {
+test('normalizes keys and detects the hint-bar modifiers', () => {
   assert.equal(normalizeKey(' '), ' ');
   assert.equal(normalizeKey('Return'), 'enter');
   assert.equal(normalizeKey('Escape'), 'escape');
   assert.equal(normalizeKey('G'), 'g');
   assert.equal(normalizeKey('ArrowUp'), 'arrowup');
-  assert.equal(isAltKeyInput({ key: 'Alt' }), true);
-  assert.equal(isAltKeyInput({ key: 'AltGraph' }), false);
+  assert.equal(isHintKeyInput({ key: 'Alt' }), true);
+  assert.equal(isHintKeyInput({ key: 'AltGraph' }), false);
+  assert.equal(isHintKeyInput({ key: 'Control' }), true);
+  assert.equal(isHintKeyInput({ key: 'Shift' }), false);
 });
 
 test('gives each accelerator a stable identity', () => {

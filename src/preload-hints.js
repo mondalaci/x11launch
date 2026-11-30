@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld('hints', {
   reportSize(size) {
     ipcRenderer.send('hints-size', size);
   },
-  onSetText(callback) {
-    ipcRenderer.on('set-text', (_event, text) => callback(text));
+  onSetHints(callback) {
+    ipcRenderer.on('set-hints', (_event, entries) => callback(entries));
   },
 });

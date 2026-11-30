@@ -35,42 +35,8 @@
             autocapitalize="off"
             spellcheck="false"
           ></div>
-          <div class="actions">
-            <button
-              type="button"
-              class="action"
-              id="attach"
-              tabindex="-1"
-              title="Attach an image (Ctrl+I, or paste / drop one)"
-              aria-label="Attach an image"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M21.4 11.1 12.3 20a5.5 5.5 0 0 1-7.8-7.8l8-8a3.7 3.7 0 0 1 5.2 5.2l-8 8a1.8 1.8 0 0 1-2.6-2.6l7.4-7.4"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </button>
-            <button
-              type="button"
-              class="action photos"
-              id="photos"
-              tabindex="-1"
-              hidden
-              title="Attach from Google Photos (Ctrl+Shift+I)"
-              aria-label="Attach from Google Photos"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7" />
-                <circle cx="8.5" cy="9.5" r="1.6" fill="currentColor" />
-                <path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
-              </svg>
-            </button>
-            <span class="status" id="status" hidden></span>
+          <div class="actions" id="actions" hidden>
+            <span class="status" id="status"></span>
           </div>
           <input id="file-input" type="file" accept="image/*" multiple hidden />
         </div>

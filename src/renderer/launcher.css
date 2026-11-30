@@ -208,48 +208,17 @@ body {
   background: var(--scrollbar-thumb);
 }
 
-/* The two ways in that are not a paste or a drop. Quiet until hovered, so the
-   launcher stays a field rather than a form. */
+/* Progress text from the picture sources (Google Photos etc.). The row is
+   collapsed while there is nothing to say, so the launcher stays a field
+   rather than a form. */
 .actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 22px;
   margin-top: 6px;
 }
 
-.action {
-  flex: none;
-  width: 24px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-}
-
-.action[hidden] {
+.actions[hidden] {
   display: none;
-}
-
-.action svg {
-  width: 15px;
-  height: 15px;
-}
-
-.action:hover:not(:disabled) {
-  background: var(--picker-hover);
-  color: inherit;
-}
-
-.action:disabled {
-  opacity: 0.55;
-  cursor: default;
 }
 
 .status {

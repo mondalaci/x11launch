@@ -5,9 +5,9 @@
 //
 // Accelerators use Electron's format: Control+Return, Alt+G, Control+Space.
 // The third argument to shortcut()/submit() is a short destination label shown
-// in the screen-bottom hint bar while Alt is held; omit it to derive the host
-// from the command's first URL. The fourth argument is the default opencode
-// project directory %p expands to when no project tag is selected.
+// in the screen-bottom hint bar while Alt or Ctrl is held; omit it to derive
+// the host from the command's first URL. The fourth argument is the default
+// opencode project directory %p expands to when no project tag is selected.
 
 const { homedir } = require('node:os');
 

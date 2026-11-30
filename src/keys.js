@@ -125,8 +125,9 @@ function matchesInput(accel, input) {
   );
 }
 
-function isAltKeyInput(input) {
-  return normalizeKey(input.key) === 'alt';
+function isHintKeyInput(input) {
+  const key = normalizeKey(input.key);
+  return key === 'alt' || key === 'control';
 }
 
 function displayKey(key) {
@@ -148,7 +149,7 @@ function acceleratorLabel(accel) {
 module.exports = {
   accelId,
   acceleratorLabel,
-  isAltKeyInput,
+  isHintKeyInput,
   matchesInput,
   normalizeKey,
   parseAccelerator,

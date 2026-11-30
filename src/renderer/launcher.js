@@ -9,8 +9,7 @@ const pickerInput = document.getElementById('picker-input');
 const pickerList = document.getElementById('picker-list');
 const pickerCount = document.getElementById('picker-count');
 const pickerEmpty = document.getElementById('picker-empty');
-const attachButton = document.getElementById('attach');
-const photosButton = document.getElementById('photos');
+const actionsRow = document.getElementById('actions');
 const statusLine = document.getElementById('status');
 const fileInput = document.getElementById('file-input');
 
@@ -35,7 +34,7 @@ let parts = [];
 let savedRange = null;
 /** True while a Google Photos pick is in flight. */
 let photosBusy = false;
-/** Set by a second click on the Photos button while a pick is running. */
+/** Set by Ctrl+Shift+I while a pick is running, to cancel it. */
 let photosCancelled = false;
 
 /**
@@ -281,6 +280,7 @@ function clearParts() {
 
 function setStatus(text, bad = false) {
   statusLine.hidden = !text;
+  actionsRow.hidden = !text;
   statusLine.textContent = text || '';
   statusLine.classList.toggle('bad', Boolean(text) && bad);
   reportSize();
@@ -298,20 +298,6 @@ async function photosCall(method, path, json) {
   return window.launcher.photos({ method, path, json });
 }
 
-async function photosAvailable() {
-  try {
-    const status = await photosCall('GET', '/photos-api/status');
-    photosButton.hidden = false;
-    photosButton.title = status?.configured
-      ? 'Attach from Google Photos (Ctrl+Shift+I)'
-      : 'Attach from Google Photos (no Google OAuth client found)';
-    return status;
-  } catch {
-    photosButton.hidden = true;
-    return null;
-  }
-}
-
 /**
  * The whole gesture: consent if needed, pick in the browser, attach here.
  *
@@ -327,7 +313,6 @@ async function pickPhotos() {
   }
   photosBusy = true;
   photosCancelled = false;
-  photosButton.title = 'Cancel Google Photos';
   let session = null;
   try {
     let status = await photosCall('GET', '/photos-api/status');
@@ -400,7 +385,6 @@ async function pickPhotos() {
   } finally {
     photosBusy = false;
     photosCancelled = false;
-    photosButton.title = 'Attach from Google Photos (Ctrl+Shift+I)';
     if (session) {
       await photosCall(
         'DELETE',
@@ -675,12 +659,6 @@ document.addEventListener('selectionchange', () => {
   if (query.contains(range.startContainer)) savedRange = range.cloneRange();
 });
 
-// Clicking a button moves focus to it; keep the caret where it was instead.
-for (const button of [attachButton, photosButton]) {
-  button.addEventListener('mousedown', (event) => event.preventDefault());
-}
-attachButton.addEventListener('click', () => fileInput.click());
-photosButton.addEventListener('click', () => void pickPhotos());
 fileInput.addEventListener('change', () => {
   const files = Array.from(fileInput.files || []);
   fileInput.value = '';
@@ -773,4 +751,3 @@ document.fonts.ready.then(reportSize);
 query.focus();
 placeCaretAtEnd();
 reportSize();
-void photosAvailable();

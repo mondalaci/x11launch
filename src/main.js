@@ -1,7 +1,7 @@
 'use strict';
 
 // Electron launcher: query window, tray icon, global Ctrl+Space, config-driven
-// shortcuts, Alt-held hint bar and in-memory query history. X11-oriented.
+// shortcuts, Alt/Ctrl-held hint bar and in-memory query history. X11-oriented.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -26,7 +26,7 @@ const {
 } = require('./config');
 const {
   acceleratorLabel,
-  isAltKeyInput,
+  isHintKeyInput,
   matchesInput,
   normalizeKey,
 } = require('./keys');
@@ -81,7 +81,7 @@ let currentTag = null;
 let tagPickerOpen = false;
 let preLauncherWid = null;
 
-let hintsText = '';
+let hintsData = [];
 let hintsSize = { width: 900, height: 44 };
 
 const history = new QueryHistory();
@@ -392,7 +392,7 @@ function createLauncher() {
 
 function createHintsWindow() {
   hints = new BrowserWindow({
-    width: 1200,
+    width: 1600,
     height: 80,
     show: false,
     frame: false,
@@ -428,7 +428,7 @@ function createHintsWindow() {
   });
 
   hints.webContents.on('did-finish-load', () => {
-    hints.webContents.send('set-text', hintsText);
+    hints.webContents.send('set-hints', hintsData);
   });
 
   hints.loadFile(path.join(__dirname, 'renderer', 'hints.html'));
@@ -448,7 +448,7 @@ function positionHints() {
 }
 
 function showHints() {
-  if (!hints || !hintsText) return;
+  if (!hints || hintsData.length === 0) return;
   positionHints();
   if (!hints.isVisible()) {
     hints.showInactive();
@@ -464,14 +464,12 @@ function hideHints() {
 }
 
 function updateHints() {
-  hintsText = bindings
-    .map((binding) => {
-      const label = acceleratorLabel(binding.accel);
-      return binding.dest ? `${label} ${binding.dest}` : label;
-    })
-    .join('   \u00b7   ');
+  hintsData = bindings.map((binding) => ({
+    key: acceleratorLabel(binding.accel),
+    dest: binding.dest || '',
+  }));
   if (hints && !hints.webContents.isLoading()) {
-    hints.webContents.send('set-text', hintsText);
+    hints.webContents.send('set-hints', hintsData);
   }
 }
 
@@ -556,12 +554,14 @@ function isCtrlSpace(input) {
 
 function onLauncherInput(event, input) {
   if (input.type === 'keyUp') {
-    if (isAltKeyInput(input)) hideHints();
+    if (isHintKeyInput(input)) hideHints();
     return;
   }
   if (input.type !== 'keyDown') return;
 
-  if (isAltKeyInput(input)) {
+  // Either modifier held alone brings up the shortcut bar, so both the Alt
+  // shortcuts and the Ctrl ones can be discovered by touch.
+  if (isHintKeyInput(input)) {
     showHints();
     return;
   }
