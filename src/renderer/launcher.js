@@ -527,6 +527,14 @@ function moveCursor(delta) {
   renderPicker();
 }
 
+/** How many rows fit in the list at once, so PageUp/PageDown move by a screen. */
+function pageSize() {
+  const row = pickerList.firstElementChild;
+  const height = row ? row.getBoundingClientRect().height : 0;
+  if (!height) return 1;
+  return Math.max(1, Math.floor(pickerList.clientHeight / height));
+}
+
 function choose(project) {
   if (!project) return;
   setTag(project);
@@ -705,6 +713,14 @@ pickerInput.addEventListener('keydown', (event) => {
     case 'ArrowUp':
       event.preventDefault();
       moveCursor(-1);
+      break;
+    case 'PageDown':
+      event.preventDefault();
+      moveCursor(pageSize());
+      break;
+    case 'PageUp':
+      event.preventDefault();
+      moveCursor(-pageSize());
       break;
     case 'Home':
       event.preventDefault();
