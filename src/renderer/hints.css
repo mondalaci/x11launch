@@ -13,10 +13,12 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 7px 9px;
+  /* One spacing figure for both axes: 14px around the pills and 9px between
+     them, the same vertically as horizontally. */
+  gap: 9px;
   box-sizing: border-box;
   max-width: 1600px;
-  padding: 9px 14px;
+  padding: 14px;
   border-radius: 10px 10px 0 0;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-bottom: 0;
@@ -32,9 +34,11 @@ body {
   display: inline-flex;
   align-items: baseline;
   gap: 7px;
-  padding: 2px 10px 2px 4px;
+  /* The keycap sits 4px inside the pill on the top, bottom and left, so its
+     outline and the pill's run concentric. The right keeps room for the label. */
+  padding: 4px 10px 4px 4px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
+  border-radius: 9px;
   background: rgba(255, 255, 255, 0.06);
   white-space: nowrap;
 }
