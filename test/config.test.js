@@ -71,7 +71,9 @@ test('captures the default project passed to shortcut() and submit()', () => {
   `);
   const config = loadConfig({ env: { X11LAUNCH_CONFIG: file }, warn: () => {} });
   assert.deepEqual(
-    config.bindings.map((binding) => [binding.accelerator, binding.project]),
+    config.bindings
+      .filter((binding) => binding.kind === 'shell')
+      .map((binding) => [binding.accelerator, binding.project]),
     [
       ['Alt+P', '/srv/project'],
       ['Return', '/srv/chats'],
@@ -92,7 +94,9 @@ test('an explicit Return shortcut wins over submit()', () => {
     warn: (message) => warnings.push(message),
   });
   assert.deepEqual(
-    config.bindings.map((binding) => binding.payload),
+    config.bindings
+      .filter((binding) => binding.kind === 'shell')
+      .map((binding) => binding.payload),
     ['echo explicit'],
   );
   assert.ok(warnings.some((m) => /submit\(\) ignored/.test(m)));
@@ -110,9 +114,62 @@ test('skips invalid accelerators and empty commands', () => {
     env: { X11LAUNCH_CONFIG: file },
     warn: (message) => warnings.push(message),
   });
-  assert.equal(config.bindings.length, 0);
+  assert.equal(config.bindings.filter((binding) => binding.kind === 'shell').length, 0);
   assert.ok(warnings.some((m) => /Hyper\+G/.test(m)));
   assert.ok(warnings.some((m) => /empty command/.test(m)));
+});
+
+test('binds the history keys even when the config does not mention them', () => {
+  const file = writeTempConfig('module.exports = () => {};');
+  const config = loadConfig({ env: { X11LAUNCH_CONFIG: file }, warn: () => {} });
+  assert.deepEqual(
+    config.bindings.map((binding) => [binding.accelerator, binding.kind, binding.payload, binding.dest]),
+    [
+      ['Control+P', 'builtin', 'history-prev', 'prev query'],
+      ['Control+N', 'builtin', 'history-next', 'next query'],
+    ],
+  );
+});
+
+test('a config binding wins over a native history key', () => {
+  const warnings = [];
+  const file = writeTempConfig(`
+    module.exports = ({ shortcut }) => {
+      shortcut('Control+P', 'echo mine', 'mine');
+    };
+  `);
+  const config = loadConfig({
+    env: { X11LAUNCH_CONFIG: file },
+    warn: (message) => warnings.push(message),
+  });
+  assert.deepEqual(
+    config.bindings.map((binding) => [binding.accelerator, binding.kind]),
+    [
+      ['Control+P', 'shell'],
+      ['Control+N', 'builtin'],
+    ],
+  );
+  // Overriding a default key is deliberate, so it is not reported.
+  assert.deepEqual(warnings, []);
+});
+
+test('reports a rebound history key that a shortcut already took', () => {
+  const warnings = [];
+  const file = writeTempConfig(`
+    module.exports = ({ shortcut, historyPrev }) => {
+      shortcut('Alt+K', 'echo mine', 'mine');
+      historyPrev('Alt+K');
+    };
+  `);
+  const config = loadConfig({
+    env: { X11LAUNCH_CONFIG: file },
+    warn: (message) => warnings.push(message),
+  });
+  assert.ok(warnings.some((m) => /historyPrev\(\) ignored/.test(m)));
+  assert.deepEqual(
+    config.bindings.map((binding) => binding.accelerator),
+    ['Alt+K', 'Control+N'],
+  );
 });
 
 test('falls back to the bundled example when the user config is missing', () => {

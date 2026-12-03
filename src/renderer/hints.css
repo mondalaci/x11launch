@@ -6,53 +6,75 @@ body {
   overflow: hidden;
 }
 
+/* Center the bar in the window; the bar itself shrinks to its widest row. */
+body {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
 /* Pills, one per shortcut, so the entries separate by shape rather than by a
-   dot in a run of text. */
+   dot in a run of text. Two groups stack, the launcher's own keys above the
+   config's, with a hairline between them. The fill is opaque: the bar is read
+   against the wallpaper, so it must not let it show through. */
 .bar {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  max-width: 1600px;
+  padding: 8px;
+  border-radius: 8px 8px 0 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 0;
+  background: #111;
+  color: rgba(255, 255, 255, 0.9);
+  font-family: Sans, system-ui, "Cantarell", "Ubuntu", sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+/* One spacing figure for both axes: 6px between the pills, the same vertically
+   as horizontally when a group wraps. */
+.group {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  /* One spacing figure for both axes: 14px around the pills and 9px between
-     them, the same vertically as horizontally. */
-  gap: 9px;
-  box-sizing: border-box;
-  max-width: 1600px;
-  padding: 14px;
-  border-radius: 10px 10px 0 0;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-bottom: 0;
-  background: rgba(0, 0, 0, 0.72);
-  color: rgba(255, 255, 255, 0.9);
-  font-family: Sans, system-ui, "Cantarell", "Ubuntu", sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
-  text-align: center;
+  gap: 6px;
+}
+
+.divider {
+  align-self: stretch;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .hint {
   display: inline-flex;
   align-items: baseline;
-  gap: 7px;
-  /* The keycap sits 4px inside the pill on the top, bottom and left, so its
+  gap: 5px;
+  /* The keycap sits 3px inside the pill on the top, bottom and left, so its
      outline and the pill's run concentric. The right keeps room for the label. */
-  padding: 4px 10px 4px 4px;
+  padding: 3px 8px 3px 3px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 9px;
+  border-radius: 7px;
   background: rgba(255, 255, 255, 0.06);
   white-space: nowrap;
 }
 
 .hint-key {
-  padding: 1px 7px;
+  padding: 0 5px;
   border: 1px solid rgba(255, 255, 255, 0.26);
-  border-radius: 5px;
+  border-radius: 4px;
   background: rgba(255, 255, 255, 0.12);
   color: #fff;
   font-family: "DejaVu Sans Mono", ui-monospace, "Cantarell", monospace;
-  font-size: 12.5px;
+  font-size: 11px;
   font-weight: 600;
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .hint-dest {

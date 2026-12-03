@@ -25,7 +25,7 @@ const {
   loadConfig,
 } = require('./config');
 const {
-  acceleratorLabel,
+  hintEntries,
   isHintKeyInput,
   matchesInput,
   normalizeKey,
@@ -464,10 +464,7 @@ function hideHints() {
 }
 
 function updateHints() {
-  hintsData = bindings.map((binding) => ({
-    key: acceleratorLabel(binding.accel),
-    dest: binding.dest || '',
-  }));
+  hintsData = hintEntries(bindings);
   if (hints && !hints.webContents.isLoading()) {
     hints.webContents.send('set-hints', hintsData);
   }

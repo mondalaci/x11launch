@@ -146,9 +146,51 @@ function acceleratorLabel(accel) {
   return parts.join('+');
 }
 
+// The launcher's own keys, handled in the renderer (Tab opens the project
+// picker, Ctrl+I the file dialog, Ctrl+Shift+I Google Photos) rather than by a
+// binding, so the hint bar gets them from here. The history keys are bindings
+// with kind "builtin", and the bar takes those from the binding itself, since a
+// config may have moved them.
+const LAUNCHER_HINTS = [
+  { accelerator: 'Tab', dest: 'project' },
+  { accelerator: 'Control+I', dest: 'file' },
+  { accelerator: 'Control+Shift+I', dest: 'google photos' },
+];
+
+/**
+ * Hint-bar entries: the launcher's own keys first, then the config's. Each
+ * entry carries its group so the bar can draw the two kinds apart, and a
+ * config binding on a launcher key replaces that key's entry, since
+ * before-input-event consumes it before the page sees the key.
+ */
+function hintEntries(bindings = []) {
+  const taken = new Set(bindings.map((binding) => accelId(binding.accel)));
+  const entry = (accel, dest, group) => ({
+    key: acceleratorLabel(accel),
+    dest: dest || '',
+    group,
+  });
+
+  const native = bindings
+    .filter((binding) => binding.kind === 'builtin')
+    .map((binding) => entry(binding.accel, binding.dest, 'native'));
+  for (const hint of LAUNCHER_HINTS) {
+    const accel = parseAccelerator(hint.accelerator);
+    if (taken.has(accelId(accel))) continue;
+    native.push(entry(accel, hint.dest, 'native'));
+  }
+
+  const config = bindings
+    .filter((binding) => binding.kind !== 'builtin')
+    .map((binding) => entry(binding.accel, binding.dest, 'config'));
+
+  return [...native, ...config];
+}
+
 module.exports = {
   accelId,
   acceleratorLabel,
+  hintEntries,
   isHintKeyInput,
   matchesInput,
   normalizeKey,

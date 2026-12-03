@@ -49,8 +49,9 @@ module.exports = ({ shortcut, submit, historyPrev, historyNext }) => {
   submit(handoff(), 'studio', CHATS);
 
   // Ctrl+P / Ctrl+N step backward / forward through the launcher's query
-  // history, replacing the input field with the remembered query (use a
-  // different accelerator string here to rebind, e.g. historyPrev('Alt+K')).
+  // history, replacing the input field with the remembered query. The launcher
+  // binds them itself, so these two calls only spell out the defaults; pass a
+  // different accelerator to rebind, e.g. historyPrev('Alt+K').
   historyPrev('Control+P');
   historyNext('Control+N');
 };

@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const {
   accelId,
   acceleratorLabel,
+  hintEntries,
   isHintKeyInput,
   matchesInput,
   normalizeKey,
@@ -82,4 +83,39 @@ test('gives each accelerator a stable identity', () => {
     accelId(parseAccelerator('Shift+Control+P')),
   );
   assert.notEqual(accelId(parseAccelerator('Control+P')), accelId(parseAccelerator('Alt+P')));
+});
+
+test('adds the launcher\'s own keys to the hint bar', () => {
+  const entries = hintEntries([
+    { accel: parseAccelerator('Alt+G'), dest: 'google', kind: 'shell' },
+  ]);
+  assert.deepEqual(entries, [
+    { key: 'Tab', dest: 'project', group: 'native' },
+    { key: 'Ctrl+I', dest: 'file', group: 'native' },
+    { key: 'Ctrl+Shift+I', dest: 'google photos', group: 'native' },
+    { key: 'Alt+G', dest: 'google', group: 'config' },
+  ]);
+});
+
+test('takes the history keys from their binding, where a config may have moved them', () => {
+  const entries = hintEntries([
+    { accel: parseAccelerator('Control+P'), dest: 'prev query', kind: 'builtin' },
+    { accel: parseAccelerator('Alt+K'), dest: 'back', kind: 'builtin' },
+  ]);
+  assert.deepEqual(entries.slice(0, 2), [
+    { key: 'Ctrl+P', dest: 'prev query', group: 'native' },
+    { key: 'Alt+K', dest: 'back', group: 'native' },
+  ]);
+  assert.equal(entries.length, 5);
+});
+
+test('a config binding replaces the built-in pill on its accelerator', () => {
+  const entries = hintEntries([
+    { accel: parseAccelerator('Control+I'), dest: 'import', kind: 'shell' },
+  ]);
+  assert.deepEqual(entries, [
+    { key: 'Tab', dest: 'project', group: 'native' },
+    { key: 'Ctrl+Shift+I', dest: 'google photos', group: 'native' },
+    { key: 'Ctrl+I', dest: 'import', group: 'config' },
+  ]);
 });

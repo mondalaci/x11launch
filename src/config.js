@@ -15,6 +15,9 @@
 //   historyPrev(accelerator = 'Control+P', dest = 'prev query')
 //   historyNext(accelerator = 'Control+N', dest = 'next query')
 //
+// historyPrev() and historyNext() are the launcher's own keys and are bound
+// whether or not the config calls them; a call only moves them.
+//
 // `project` is the directory %p expands to when the input carries no project
 // tag; a tag selected in the launcher takes its place.
 
@@ -117,14 +120,15 @@ function registerBindings({ shortcuts, submits, historyPrev, historyNext }, warn
     }
   }
 
-  for (const [name, entries, defaultAccel, action] of [
-    ['historyPrev', historyPrev, DEFAULT_HISTORY_PREV, BUILTIN_HISTORY_PREV],
-    ['historyNext', historyNext, DEFAULT_HISTORY_NEXT, BUILTIN_HISTORY_NEXT],
+  for (const [name, entries, defaultAccel, defaultDest, action] of [
+    ['historyPrev', historyPrev, DEFAULT_HISTORY_PREV, 'prev query', BUILTIN_HISTORY_PREV],
+    ['historyNext', historyNext, DEFAULT_HISTORY_NEXT, 'next query', BUILTIN_HISTORY_NEXT],
   ]) {
-    if (entries.length === 0) continue;
+    // Both are the launcher's own keys, so they are always bound; a config call
+    // only moves them. Their pills sit in the hint bar's native group.
     if (entries.length > 1) warn(`${name}() called multiple times; using the last accelerator`);
-    const { accelerator, dest } = entries[entries.length - 1];
-    const accel = String(accelerator).trim() || defaultAccel;
+    const { accelerator, dest } = entries[entries.length - 1] ?? {};
+    const accel = String(accelerator ?? '').trim() || defaultAccel;
     let id;
     try {
       id = accelId(parseAccelerator(accel));
@@ -132,10 +136,15 @@ function registerBindings({ shortcuts, submits, historyPrev, historyNext }, warn
       id = null; // add() reports the parse error
     }
     if (id !== null && seen.has(id)) {
-      warn(`${name}() ignored because shortcut(${JSON.stringify(accel)}, ...) is already defined`);
+      // A config binding on the same key takes precedence. Silence when the key
+      // is the default: binding over Control+P is a deliberate override, not a
+      // mistake, but a rebound historyPrev() that collides is worth reporting.
+      if (entries.length > 0) {
+        warn(`${name}() ignored because shortcut(${JSON.stringify(accel)}, ...) is already defined`);
+      }
       continue;
     }
-    add(accel, 'builtin', action, String(dest).trim());
+    add(accel, 'builtin', action, dest === undefined ? defaultDest : String(dest).trim());
   }
 
   return bindings;
