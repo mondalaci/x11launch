@@ -79,7 +79,7 @@ The launcher remembers every query that was sent through a shell binding (e.g. v
 
 If **`command`** contains **`%s`**, each is replaced with the query **URL-encoded**. **`%p`** is replaced with the selected project's directory, or the binding's default project when there is no tag, also **URL-encoded**. **`%w`** is replaced with the X11 window id that had focus **before** the launcher was shown (so you can **`xdotool windowactivate`** back to it; **`$(xdotool getactivewindow)`** inside the command would see the launcher instead). **`%i`** is the path of the JSON handoff file the launcher writes for this act — `{directory, text, files:[{mime, name, dataUrl, mention}]}` — with each picture's `mention` pointing at the token in `text` that stands for it; a command can post it with `curl --data-binary "@%i"`. The file is written 0600 under `$XDG_RUNTIME_DIR/x11launch-handoff/` and replaced on the next handoff. Without placeholders, the command runs unchanged.
 
-Example bindings that hand the prompt (pictures included) to the Studio desktop app. Enter brings the Studio window forward; Ctrl+Enter asks for the same handoff with `?background=1`, so the window stays where it is and whatever had focus keeps it:
+Example bindings that hand the prompt (pictures included) to the Studio desktop app. Enter brings the Studio window forward; Ctrl+Enter asks for the same handoff with `?background=1`, so the window stays where it is and whatever had focus keeps it. The studio starts the conversation without moving off what it shows, so the new chat waits in its sidebar:
 
 ```js
 const handoff = (params = '') =>

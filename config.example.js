@@ -34,7 +34,8 @@ module.exports = ({ shortcut, submit, historyPrev, historyNext }) => {
     `curl -fsS -o /dev/null -m 5 -X POST -H "content-type: application/json" --data-binary "@%i" "http://127.0.0.1:45998/handoff${params}"`;
 
   // Ctrl+Enter: hand over the same prompt as Enter, but ask Studio to stay
-  // where it is, so the window that had focus keeps it.
+  // where it is — the window that had focus keeps it, and so does the
+  // conversation it is showing. The new chat starts in the background.
   shortcut('Control+Return', handoff('?background=1'), 'studio', CHATS);
   shortcut('Alt+A', open('https://www.aliexpress.com/wholesale?SearchText=%s'), 'aliexpress');
   shortcut('Alt+G', open('https://www.google.com/search?q=%s'), 'google');
