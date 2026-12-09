@@ -300,6 +300,11 @@ function displayUnderCursor() {
 
 function focusLauncher() {
   if (!launcher || !launcher.isVisible()) return;
+  // An always-on-top overlay such as vocab sits at the screen-saver level, so a
+  // plain window shown after it stays beneath it. Take that level while the
+  // launcher is visible and raise it last, so the launcher wins the tie.
+  launcher.setAlwaysOnTop(true, 'screen-saver');
+  launcher.moveTop();
   launcher.focus();
   launcher.webContents.focus();
   launcher.webContents.send('focus-query');
@@ -518,6 +523,7 @@ function hideLauncher() {
     tagPickerOpen = false;
     launcher.webContents.send('picker-close');
   }
+  launcher.setAlwaysOnTop(false);
   launcher.hide();
   logDebug('launcher hidden');
 }

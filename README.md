@@ -38,7 +38,7 @@ pm2 save
 
 ## Usage
 
-- **Ctrl+Space** (global): show the launcher and focus the query field (X11). While the launcher is focused it hides it again.
+- **Ctrl+Space** (global): show the launcher and focus the query field (X11). It comes up above an always-on-top overlay (vocab and the like) instead of under it. While the launcher is focused it hides it again.
 - **Tab**: open the project tag picker. Type to filter opencode projects, use **Up/Down** to choose one, **Enter** or **Tab** to tag it, and **Escape** to close the picker. The tag appears at the left of the input; remove it with its **×** or with **Backspace** on an empty query.
 - **Escape**: hide the launcher (when the tag picker is open, it closes the picker instead).
 - **Enter**: if the loaded config defines **`submit(…)`** (or **`shortcut("Return", …)`**), that command runs; with no user config, the bundled default supplies **`submit`**. A project tag replaces **`%p`**, so Enter targets the tagged opencode project instead of the default chat project. Otherwise Enter clears the field and hides the launcher.
