@@ -51,6 +51,23 @@ test('collapses duplicates, drops archived projects and orders by activity', () 
   );
 });
 
+test('prefers the title opencode gave a project over its folder name', () => {
+  const projects = collapseProjects([
+    { worktree: '/home/laci/projects/uhk/electronics', name: 'uhk-electronics', time_active: 30 },
+    { worktree: '/home/laci/projects/slate', name: '   ', time_active: 20 },
+    { worktree: '/home/laci/projects/blog', name: null, time_active: 10 },
+  ]);
+
+  assert.deepEqual(
+    projects.map((entry) => [entry.name, entry.directory]),
+    [
+      ['uhk-electronics', '/home/laci/projects/uhk/electronics'],
+      ['slate', '/home/laci/projects/slate'],
+      ['blog', '/home/laci/projects/blog'],
+    ],
+  );
+});
+
 test('falls back to the opencode-projects directory scan', () => {
   const dir = tempDir();
   fs.mkdirSync(path.join(dir, 'alpha'));
@@ -72,7 +89,7 @@ try {
 }
 
 test(
-  'reads projects from the opencode database',
+  'reads projects from an opencode database without the name column',
   { skip: DatabaseSync === null },
   () => {
     const dir = tempDir();
@@ -94,6 +111,35 @@ test(
     assert.deepEqual(
       readProjectsFromDatabase(file).map((entry) => entry.directory),
       ['/srv/live'],
+    );
+  },
+);
+
+test(
+  'reads project titles from the opencode database',
+  { skip: DatabaseSync === null },
+  () => {
+    const dir = tempDir();
+    const file = path.join(dir, 'opencode.db');
+    const db = new DatabaseSync(file);
+    db.exec(`
+      CREATE TABLE project (
+        worktree text NOT NULL,
+        name text,
+        time_active integer DEFAULT 0 NOT NULL,
+        time_archived integer
+      );
+      INSERT INTO project VALUES ('/srv/electronics', 'uhk-electronics', 2, NULL);
+      INSERT INTO project VALUES ('/srv/plain', NULL, 1, NULL);
+    `);
+    db.close();
+
+    assert.deepEqual(
+      readProjectsFromDatabase(file).map((entry) => [entry.name, entry.directory]),
+      [
+        ['uhk-electronics', '/srv/electronics'],
+        ['plain', '/srv/plain'],
+      ],
     );
   },
 );

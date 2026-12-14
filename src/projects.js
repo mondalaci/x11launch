@@ -5,8 +5,11 @@
 // The authoritative list lives in opencode's SQLite database. Each row is a
 // project, and opencode can keep several rows for the same directory (a stale
 // twin survives when a project is registered again), so rows are collapsed by
-// directory before they are shown. A directory that only has archived rows is
-// left out: its folder is gone, and a conversation cannot be started there.
+// directory before they are shown. A project renamed in opencode shows that
+// title — a container directory such as uhk/electronics carries a name of its
+// own, and its folder name alone would not say which project it is — and the
+// folder name is the fallback. A directory that only has archived rows is left
+// out: its folder is gone, and a conversation cannot be started there.
 //
 // When the database cannot be read, the directories under
 // ~/.local/share/opencode-projects are used instead. That is where the
@@ -50,6 +53,11 @@ function projectName(directory) {
   return name || String(directory);
 }
 
+/** The title a project was given in opencode, or '' when it has none. */
+function projectTitle(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
 /** A live row beats an archived one; otherwise the more recently active wins. */
 function preferProject(candidate, current) {
   if (candidate.archived !== current.archived) return !candidate.archived;
@@ -69,7 +77,7 @@ function collapseProjects(rows) {
 
     const entry = {
       directory,
-      name: projectName(directory),
+      name: projectTitle(row.name) || projectName(directory),
       active: Number(row.time_active ?? row.active ?? 0) || 0,
       archived: Boolean(row.time_archived ?? row.archived),
     };
@@ -99,7 +107,15 @@ function readProjectsFromDatabase(file = databasePath()) {
   let db = null;
   try {
     db = new DatabaseSync(file, { readOnly: true });
-    const rows = db.prepare('SELECT worktree, time_active, time_archived FROM project').all();
+    // A database written before opencode stored project titles has no `name`
+    // column at all, so ask before selecting it.
+    const named = db
+      .prepare('PRAGMA table_info(project)')
+      .all()
+      .some((column) => column.name === 'name');
+    const rows = db
+      .prepare(`SELECT worktree, ${named ? 'name' : 'NULL AS name'}, time_active, time_archived FROM project`)
+      .all();
     return collapseProjects(rows);
   } catch {
     return null;
