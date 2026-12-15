@@ -65,36 +65,20 @@ body {
 .field {
   position: relative;
   padding: 16px;
-  /* The tag rides over the first line and is clipped as the query scrolls. */
+  /* A chip cannot spill out of the field, whose height grows with the text. */
   overflow: hidden;
 }
 
-/* The tags live at the left of the first line, select2-style: the row is out of
-   flow, so only that line is indented and the rest of the text starts at the
-   left edge. A project and a model can sit here together — the row is the only
-   thing the text has to make room for. */
-.tags {
-  position: absolute;
-  top: 18px;
-  left: 16px;
-  right: 16px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-}
-
-.tags[hidden] {
-  display: none;
-}
-
+/* A tag is a chip in the field's own text: the caret can sit on either side of
+   it, so Backspace and Delete take it off like any other token, and the words
+   continue after it on the same line. It stays at the front — the words are
+   kept behind it. */
 .tag {
   display: inline-flex;
-  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
-  min-width: 0;
   max-width: 240px;
+  margin-right: 6px;
   padding: 1px 4px 1px 9px;
   border: 1px solid var(--tag-border);
   border-radius: 6px;
@@ -103,9 +87,11 @@ body {
   font-family: Sans, system-ui, "Cantarell", "Ubuntu", sans-serif;
   font-size: 14px;
   line-height: 1.5;
+  vertical-align: middle;
+  user-select: none;
 }
 
-/* A model is a different kind of thing from a project, and the two can be side
+/* A model is a different kind of thing from a project, and the two can sit side
    by side, so the model wears its own colour and names itself. */
 .tag.is-model {
   border-color: var(--tag-model-border);
@@ -126,6 +112,7 @@ body {
 }
 
 .tag-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

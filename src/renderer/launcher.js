@@ -1,13 +1,6 @@
 'use strict';
 
 const query = document.getElementById('query');
-const tags = document.getElementById('tags');
-const tag = document.getElementById('tag');
-const tagLabel = document.getElementById('tag-label');
-const tagRemove = document.getElementById('tag-remove');
-const modelTagEl = document.getElementById('model-tag');
-const modelTagLabel = document.getElementById('model-tag-label');
-const modelTagRemove = document.getElementById('model-tag-remove');
 const picker = document.getElementById('picker');
 const pickerInput = document.getElementById('picker-input');
 const pickerList = document.getElementById('picker-list');
@@ -19,8 +12,6 @@ const fileInput = document.getElementById('file-input');
 
 // Must match #query's max-height in launcher.css.
 const MAX_QUERY_HEIGHT = 600;
-// Must match .tags' `gap` in launcher.css.
-const TAG_GAP = 6;
 
 /**
  * The tags the field carries. A project says where the conversation runs; a
@@ -57,29 +48,181 @@ let photosBusy = false;
 /** Set by Ctrl+Shift+I while a pick is running, to cancel it. */
 let photosCancelled = false;
 
+/* --------------------------------- tags ---------------------------------- */
+
 /**
- * Indent the first text line by the tags' width so they sit in the text, and
- * keep them aligned with that line while the field scrolls.
+ * Build a tag chip.
+ *
+ * A tag is part of the field's own content rather than a label drawn beside it:
+ * only then can the caret sit on either side of one, so Backspace takes the chip
+ * to its left and Delete the chip to its right, one at a time. The chip carries
+ * no words of the query — the serializer skips it by its kind — and the words
+ * are kept behind it, so the tags stay at the front of the input.
  */
-function updateTagLayout() {
-  const chips = [tag, modelTagEl].filter((chip) => !chip.hidden);
-  tags.hidden = chips.length === 0;
-  if (!chips.length) {
-    query.style.textIndent = '0px';
-    tags.style.transform = '';
-    return;
+function createTagChip({ model = false } = {}) {
+  const chip = document.createElement('span');
+  chip.className = model ? 'tag is-model' : 'tag';
+  chip.contentEditable = 'false';
+  chip.dataset.kind = 'tag';
+  chip.hidden = true;
+
+  if (model) {
+    const prefix = document.createElement('span');
+    prefix.className = 'tag-prefix';
+    prefix.textContent = 'model';
+    prefix.setAttribute('aria-hidden', 'true');
+    chip.append(prefix);
   }
-  const width = Math.ceil(
-    chips.reduce((sum, chip) => sum + chip.getBoundingClientRect().width, 0) +
-      TAG_GAP * (chips.length - 1),
+
+  const label = document.createElement('span');
+  label.className = 'tag-label';
+  chip.append(label);
+
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'tag-remove';
+  remove.tabIndex = -1;
+  remove.textContent = '×';
+  remove.setAttribute('aria-label', model ? 'Remove model tag' : 'Remove project tag');
+  // The button keeps the caret where it was, so removing a chip with the mouse
+  // does not also move the reader's place in the words.
+  remove.addEventListener('mousedown', (event) => event.preventDefault());
+  remove.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (model) clearModelTag();
+    else clearProjectTag();
+    query.focus();
+  });
+  chip.append(remove);
+
+  return { chip, label };
+}
+
+const projectChip = createTagChip();
+const modelChip = createTagChip({ model: true });
+query.append(projectChip.chip, modelChip.chip);
+
+function isEmptyText(node) {
+  return node.nodeType === Node.TEXT_NODE && (node.data || '').replace(/\u200b/g, '') === '';
+}
+
+function isTagChip(node) {
+  return Boolean(node && node.dataset && node.dataset.kind === 'tag');
+}
+
+/** Paint one chip from its tag: its label, its tooltip, whether it is drawn. */
+function paintTagChip(handle, tag, title) {
+  const { chip, label } = handle;
+  chip.hidden = !tag;
+  label.textContent = tag ? tag.name : '';
+  chip.title = tag ? title : '';
+}
+
+/** Put both chips at the front of the field, in the order they are drawn. */
+function placeChips() {
+  const first = projectChip.chip;
+  const last = modelChip.chip;
+  if (query.firstChild !== first) query.insertBefore(first, query.firstChild);
+  if (first.nextSibling !== last) query.insertBefore(last, first.nextSibling);
+}
+
+/** The field's own nodes that sit ahead of a chip and are not chips. */
+function wordsBefore(chip) {
+  return [...query.childNodes].filter(
+    (node) =>
+      !isTagChip(node) &&
+      !isEmptyText(node) &&
+      node.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING,
   );
-  query.style.textIndent = `${width + 10}px`;
-  tags.style.transform = `translateY(${-query.scrollTop}px)`;
+}
+
+/**
+ * Keep the words behind the tags.
+ *
+ * The chips are the field's own content, so an edit made before them would put
+ * text ahead of the tags. Anything that lands there is moved to just after the
+ * last chip, in order, and the caret comes along: a marker holds its place while
+ * the words move, so the reader keeps the position they were typing at.
+ */
+function keepChipsFirst() {
+  const chips = [projectChip.chip, modelChip.chip];
+  const last = chips[chips.length - 1];
+  if (chips.every((chip) => chip.hidden)) return;
+
+  if (wordsBefore(last).length === 0) return;
+
+  const selection = window.getSelection();
+  const range =
+    selection && selection.rangeCount && query.contains(selection.getRangeAt(0).startContainer)
+      ? selection.getRangeAt(0)
+      : null;
+  const marker = range && range.collapsed ? document.createElement('span') : null;
+  if (marker) {
+    marker.dataset.caret = '1';
+    range.insertNode(marker);
+  }
+
+  let anchor = last;
+  for (const node of wordsBefore(last)) {
+    query.insertBefore(node, anchor.nextSibling);
+    anchor = node;
+  }
+
+  if (!marker || !marker.parentNode) return;
+  const restored = document.createRange();
+  restored.setStartBefore(marker);
+  marker.remove();
+  restored.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(restored);
+  savedRange = restored.cloneRange();
+}
+
+/**
+ * The tag chip the caret is against, or null.
+ *
+ * "Against" is exact: for Backspace the caret has nothing of its own node left
+ * on the left (it is at the start of it), for Delete nothing on the right; the
+ * nearest thing that side is then the chip. The empty text nodes a caret leaves
+ * behind are nothing and are stepped over.
+ */
+function tagBesideCaret(range, direction) {
+  if (!range.collapsed || !query.contains(range.startContainer)) return null;
+
+  let step;
+  if (range.startContainer === query) {
+    step = range.startOffset;
+  } else {
+    const holder = range.startContainer;
+    if (holder.nodeType !== Node.TEXT_NODE) return null;
+    const text = holder.data || '';
+    const atEdge = direction < 0 ? range.startOffset === 0 : range.startOffset === text.length;
+    if (!atEdge) return null;
+    const index = Array.prototype.indexOf.call(query.childNodes, holder);
+    if (index < 0) return null;
+    step = direction < 0 ? index : index + 1;
+  }
+
+  const children = query.childNodes;
+  const from = direction < 0 ? step - 1 : step;
+  const to = direction < 0 ? -1 : children.length;
+  const stride = direction < 0 ? -1 : 1;
+  for (let i = from; i !== to; i += stride) {
+    const node = children[i];
+    // A tag that is not drawn is not there, and neither is an empty text node.
+    if (isEmptyText(node) || (isTagChip(node) && node.hidden)) continue;
+    return isTagChip(node) ? node : null;
+  }
+  return null;
+}
+
+function dropTagChip(chip) {
+  if (chip === projectChip.chip) clearProjectTag();
+  else if (chip === modelChip.chip) clearModelTag();
 }
 
 function reportSize() {
-  updateTagLayout();
-
   // Grow the field to its content, capped so the window cannot run off the
   // screen. Only the capped case scrolls; otherwise the fractional line height
   // would make Chromium show a scrollbar for a sub-pixel overflow.
@@ -88,8 +231,6 @@ function reportSize() {
   const height = Math.min(contentHeight, MAX_QUERY_HEIGHT);
   query.style.height = `${height}px`;
   query.classList.toggle('scrollable', contentHeight > MAX_QUERY_HEIGHT);
-
-  updateTagLayout();
 
   // Window height = gutter + shell + field (+ the picker, while open).
   const windowHeight = Math.ceil(document.body.getBoundingClientRect().height);
@@ -118,6 +259,8 @@ function serialize() {
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const element = node;
+    // A tag is the field's own furniture, not words of the prompt.
+    if (element.dataset.kind === 'tag') return;
     const token = element.dataset.token;
     if (token) {
       text += token;
@@ -216,6 +359,7 @@ function insertAtCaret(node, trailing = false) {
     selection.addRange(after);
   }
   savedRange = after.cloneRange();
+  keepChipsFirst();
   sendQuery();
   reportSize();
 }
@@ -463,25 +607,21 @@ function displayModel(model) {
 }
 
 /** Draw both chips and tell the main process what Enter now targets. */
-function applyTags({ notify = true } = {}) {
-  tag.hidden = !projectTag;
-  tagLabel.textContent = projectTag ? projectTag.name : '';
-  tag.title = projectTag ? projectTag.directory : '';
-
-  modelTagEl.hidden = !modelTag;
-  modelTagLabel.textContent = modelTag ? displayModel(modelTag) : '';
-  modelTagEl.title = modelTag
-    ? `${modelTag.providerName || modelTag.providerID} · ${modelId(modelTag)}`
-    : '';
-
-  updateTagLayout();
+function drawTags({ notify = true } = {}) {
+  paintTagChip(projectChip, projectTag, projectTag ? projectTag.directory : '');
+  paintTagChip(
+    modelChip,
+    modelTag,
+    modelTag ? `${modelTag.providerName || modelTag.providerID} · ${modelId(modelTag)}` : '',
+  );
+  placeChips();
   if (notify) window.launcher.setTag({ project: projectTag, model: modelTag });
 }
 
 function setProjectTag(next, options) {
   const directory = next && typeof next.directory === 'string' ? next.directory.trim() : '';
   projectTag = directory ? { directory, name: next.name || displayName({ directory }) } : null;
-  applyTags(options);
+  drawTags(options);
 }
 
 function setModelTag(next, options) {
@@ -496,7 +636,7 @@ function setModelTag(next, options) {
           providerName: next.providerName || providerID,
         }
       : null;
-  applyTags(options);
+  drawTags(options);
 }
 
 /** Both tags at once, as the main process hands them back after a handoff. */
@@ -514,6 +654,28 @@ function clearProjectTag() {
 function clearModelTag() {
   setModelTag(null);
   reportSize();
+}
+
+/**
+ * A chip the browser removed takes its tag with it.
+ *
+ * The field is editable, so a selection that spans a chip — Ctrl+A and
+ * Backspace, say — deletes it like any other content. The tag it stood for is
+ * gone then, not merely hidden, and the main process is told so.
+ */
+function adoptChipRemovals() {
+  let changed = false;
+  if (projectTag && !query.contains(projectChip.chip)) {
+    projectTag = null;
+    changed = true;
+  }
+  if (modelTag && !query.contains(modelChip.chip)) {
+    modelTag = null;
+    changed = true;
+  }
+  if (!changed) return;
+  placeChips();
+  drawTags();
 }
 
 function matchScore(project, needle) {
@@ -788,11 +950,13 @@ function closePicker({ focus = true } = {}) {
 /* ------------------------------- events --------------------------------- */
 
 query.addEventListener('input', () => {
+  // A chip the browser deleted takes its tag with it, and words typed ahead of
+  // the tags belong behind them.
+  adoptChipRemovals();
+  keepChipsFirst();
   sendQuery();
   reportSize();
 });
-
-query.addEventListener('scroll', updateTagLayout);
 
 query.addEventListener('keydown', (event) => {
   if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
@@ -809,15 +973,19 @@ query.addEventListener('keydown', (event) => {
     return;
   }
 
-  // The tags are the first thing in the field, so Backspace on an empty query
-  // takes the last one off, as select2 does: the model first, then the project.
-  if (event.key === 'Backspace' && serialize() === '' && parts.length === 0) {
-    if (modelTag) {
-      event.preventDefault();
-      clearModelTag();
-    } else if (projectTag) {
-      event.preventDefault();
-      clearProjectTag();
+  // A tag is a token in the field, so the keys beside it take it off as a whole:
+  // Backspace removes the chip on the caret's left, Delete the one on its right.
+  // Tags come off one at a time from either end that way.
+  if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+    const backward = event.key === 'Backspace';
+    if (backward || event.key === 'Delete') {
+      const selection = window.getSelection();
+      const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+      const chip = range && tagBesideCaret(range, backward ? -1 : 1);
+      if (chip) {
+        event.preventDefault();
+        dropTagChip(chip);
+      }
     }
   }
 });
@@ -937,23 +1105,14 @@ pickerInput.addEventListener('keydown', (event) => {
   }
 });
 
-tagRemove.addEventListener('click', () => {
-  clearProjectTag();
-  query.focus();
-  placeCaretAtEnd();
-});
-
-modelTagRemove.addEventListener('click', () => {
-  clearModelTag();
-  query.focus();
-  placeCaretAtEnd();
-});
-
 // Shift+Enter inserts a newline (handled by the contenteditable); the main
 // process intercepts plain Enter, Escape, Ctrl+Space and the configured bindings.
 
 window.launcher.onSetQuery((text) => {
-  query.replaceChildren();
+  // The tags are the field's own content, so they are put back rather than
+  // wiped with the words: a programmatic query (history, or the clear after a
+  // handoff) replaces the text only.
+  query.replaceChildren(projectChip.chip, modelChip.chip);
   if (text) query.append(document.createTextNode(text));
   clearParts();
   placeCaretAtEnd();
