@@ -35,6 +35,15 @@ test('substitutes every %p with the URL-encoded project directory', () => {
   assert.equal(expandCommand('a?dir=%p', {}), 'a?dir=');
 });
 
+test('substitutes every %m with the URL-encoded model identity', () => {
+  assert.equal(
+    expandCommand('a?model=%m&b=%m', { model: 'openrouter/deepseek/deepseek-v4.1-flash' }),
+    'a?model=openrouter%2Fdeepseek%2Fdeepseek-v4.1-flash&b=openrouter%2Fdeepseek%2Fdeepseek-v4.1-flash',
+  );
+  // No model tag: the placeholder expands to nothing, as %p does.
+  assert.equal(expandCommand('a?model=%m', {}), 'a?model=');
+});
+
 test('substitutes %i with the handoff payload path', () => {
   assert.equal(
     expandCommand('curl --data-binary "@%i" http://x/handoff', {

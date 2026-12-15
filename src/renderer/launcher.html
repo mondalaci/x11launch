@@ -13,17 +13,32 @@
     <div class="gutter">
       <div class="shell">
         <div class="field">
-          <span class="tag" id="tag" hidden>
-            <span class="tag-label" id="tag-label"></span>
-            <button
-              type="button"
-              class="tag-remove"
-              id="tag-remove"
-              tabindex="-1"
-              aria-label="Remove project tag"
-            >
-              &times;
-            </button>
+          <span class="tags" id="tags" hidden>
+            <span class="tag" id="tag" hidden>
+              <span class="tag-label" id="tag-label"></span>
+              <button
+                type="button"
+                class="tag-remove"
+                id="tag-remove"
+                tabindex="-1"
+                aria-label="Remove project tag"
+              >
+                &times;
+              </button>
+            </span>
+            <span class="tag is-model" id="model-tag" hidden>
+              <span class="tag-prefix" aria-hidden="true">model</span>
+              <span class="tag-label" id="model-tag-label"></span>
+              <button
+                type="button"
+                class="tag-remove"
+                id="model-tag-remove"
+                tabindex="-1"
+                aria-label="Remove model tag"
+              >
+                &times;
+              </button>
+            </span>
           </span>
           <div
             id="query"

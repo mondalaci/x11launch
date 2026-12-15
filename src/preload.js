@@ -9,14 +9,18 @@ contextBridge.exposeInMainWorld('launcher', {
   setParts(parts) {
     ipcRenderer.send('parts-changed', parts);
   },
-  setTag(tag) {
-    ipcRenderer.send('tag-changed', tag);
+  setTag(tags) {
+    ipcRenderer.send('tag-changed', tags);
   },
   setPickerOpen(open) {
     ipcRenderer.send('tag-picker-state', open);
   },
   listProjects() {
     return ipcRenderer.invoke('list-projects');
+  },
+  /** The Studio's starred models, for the picker's `model:` search. */
+  listModels() {
+    return ipcRenderer.invoke('list-models');
   },
   reportSize(size) {
     ipcRenderer.send('launcher-size', size);

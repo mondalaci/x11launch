@@ -146,13 +146,13 @@ function acceleratorLabel(accel) {
   return parts.join('+');
 }
 
-// The launcher's own keys, handled in the renderer (Tab opens the project
-// picker, Ctrl+I the file dialog, Ctrl+Shift+I Google Photos) rather than by a
-// binding, so the hint bar gets them from here. The history keys are bindings
+// The launcher's own keys, handled in the renderer (Tab opens the tag picker,
+// Ctrl+I the file dialog, Ctrl+Shift+I Google Photos) rather than by a binding,
+// so the hint bar gets them from here. The history keys are bindings
 // with kind "builtin", and the bar takes those from the binding itself, since a
 // config may have moved them.
 const LAUNCHER_HINTS = [
-  { accelerator: 'Tab', dest: 'project' },
+  { accelerator: 'Tab', dest: 'project / model' },
   { accelerator: 'Control+I', dest: 'file' },
   { accelerator: 'Control+Shift+I', dest: 'google photos' },
 ];

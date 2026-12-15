@@ -14,17 +14,19 @@ function urlEncode(text) {
 
 /**
  * Apply %w (pre-launcher window id), %s (URL-encoded query), %i (handoff JSON
- * file) and %p (URL-encoded project directory) placeholders.
+ * file), %p (URL-encoded project directory) and %m (URL-encoded model, as
+ * `providerID/id`) placeholders.
  */
 function expandCommand(
   command,
-  { query = '', preLauncherWid = null, project = '', handoffFile = '' } = {},
+  { query = '', preLauncherWid = null, project = '', model = '', handoffFile = '' } = {},
 ) {
   let line = String(command);
   if (line.includes('%w')) line = line.split('%w').join(preLauncherWid || '');
   if (line.includes('%s')) line = line.split('%s').join(urlEncode(query));
   if (line.includes('%i')) line = line.split('%i').join(handoffFile || '');
   if (line.includes('%p')) line = line.split('%p').join(urlEncode(project));
+  if (line.includes('%m')) line = line.split('%m').join(urlEncode(model));
   return line;
 }
 

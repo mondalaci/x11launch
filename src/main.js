@@ -32,6 +32,7 @@ const {
 } = require('./keys');
 const { expandCommand, runCommand } = require('./command');
 const { QueryHistory } = require('./history');
+const { listModels, modelKey } = require('./models');
 const { listProjects, projectName } = require('./projects');
 
 const WIDTH = 720;
@@ -78,6 +79,8 @@ let currentQuery = '';
 /** Pictures carried by the field, in the order their tokens sit in the text. */
 let currentParts = [];
 let currentTag = null;
+/** The model tag's identity, or null when Enter should use the Studio's own default. */
+let currentModel = null;
 let tagPickerOpen = false;
 let preLauncherWid = null;
 
@@ -135,6 +138,9 @@ function plainQuery() {
  * The pictures' mentions are recomputed here from the tokens still present in
  * the text, so editing around a picture keeps its place without the renderer
  * sending byte-sized offsets on every keystroke.
+ *
+ * A model tag travels as its identity alone. Without one the payload carries no
+ * model at all, which is how the Studio is told to use its own default.
  */
 function writeHandoff(project) {
   const files = currentParts
@@ -149,10 +155,11 @@ function writeHandoff(project) {
     fs.mkdirSync(HANDOFF_DIR, { recursive: true, mode: 0o700 });
     const file = path.join(HANDOFF_DIR, `handoff-${process.pid}.json`);
     const payload = { directory: project, text: currentQuery, files };
+    if (currentModel) payload.model = currentModel;
     fs.writeFileSync(file, JSON.stringify(payload), { mode: 0o600 });
     if (handoffPath && handoffPath !== file) fs.rmSync(handoffPath, { force: true });
     handoffPath = file;
-    logDebug('handoff written', file, files.length, 'files');
+    logDebug('handoff written', file, files.length, 'files', modelKey(currentModel) || 'no model');
     return file;
   } catch (err) {
     console.error(`x11launch: could not write handoff payload: ${err.message}`);
@@ -385,8 +392,9 @@ function createLauncher() {
   });
 
   launcher.webContents.on('did-finish-load', () => {
-    // A fresh renderer starts with no tag and no picker, and no pictures.
+    // A fresh renderer starts with no tags and no picker, and no pictures.
     currentTag = null;
+    currentModel = null;
     currentParts = [];
     tagPickerOpen = false;
     if (launcher) launcher.webContents.send('measure');
@@ -542,8 +550,10 @@ function setQuery(text) {
   if (launcher) launcher.webContents.send('set-query', text);
 }
 
-function clearTag() {
+/** Drop both tags: the renderer redraws its field without either chip. */
+function clearTags() {
   currentTag = null;
+  currentModel = null;
   if (launcher) launcher.webContents.send('set-tag', null);
 }
 
@@ -603,7 +613,7 @@ function onLauncherInput(event, input) {
     logDebug('Enter without a binding -> clear and hide');
     event.preventDefault();
     setQuery('');
-    clearTag();
+    clearTags();
     hideLauncher();
   }
 }
@@ -629,12 +639,13 @@ function activateBinding(binding) {
     query: plainQuery(),
     preLauncherWid,
     project,
+    model: modelKey(currentModel),
     handoffFile,
   });
   runCommand(line);
 
   setQuery('');
-  clearTag();
+  clearTags();
   hideLauncher();
 }
 
@@ -712,11 +723,22 @@ ipcMain.on('parts-changed', (event, parts) => {
   logDebug('parts ->', currentParts.length);
 });
 
-ipcMain.on('tag-changed', (event, tag) => {
+/**
+ * The two tags, as the renderer applied them: a project to run in and a model
+ * to run on. Both are optional and independent — a model on its own runs in the
+ * binding's default project, a project on its own runs on the Studio's default
+ * model — so the renderer sends them together and each is validated on its own.
+ */
+ipcMain.on('tag-changed', (event, tags) => {
   if (!launcher || event.sender !== launcher.webContents) return;
+  const tag = tags && typeof tags === 'object' ? tags.project : null;
+  const model = tags && typeof tags === 'object' ? tags.model : null;
   const directory = tag && typeof tag.directory === 'string' ? tag.directory.trim() : '';
+  const providerID = model && typeof model.providerID === 'string' ? model.providerID.trim() : '';
+  const id = model && typeof model.id === 'string' ? model.id.trim() : '';
   currentTag = directory ? { directory, name: projectName(directory) } : null;
-  logDebug('tag ->', currentTag);
+  currentModel = providerID && id ? { providerID, id } : null;
+  logDebug('tags ->', currentTag, modelKey(currentModel) || 'no model');
 });
 
 ipcMain.on('tag-picker-state', (event, open) => {
@@ -731,6 +753,20 @@ ipcMain.handle('list-projects', (event) => {
   const projects = listProjects();
   logDebug('projects', projects.length);
   return projects;
+});
+
+/**
+ * The Studio's starred models, for the picker's `model:` search.
+ *
+ * Asked of the Studio rather than read from disk: the list lives in its window.
+ * An unreachable Studio answers with an empty list, which the picker says out
+ * loud instead of leaving the reader wondering.
+ */
+ipcMain.handle('list-models', async (event) => {
+  if (!launcher || event.sender !== launcher.webContents) return { favorites: [], default: null };
+  const models = await listModels();
+  logDebug('favourite models', models.favorites.length);
+  return models;
 });
 
 /**

@@ -9,6 +9,9 @@
   --tag-bg: rgba(47, 111, 237, 0.12);
   --tag-border: rgba(47, 111, 237, 0.38);
   --tag-fg: #17458f;
+  --tag-model-bg: rgba(124, 77, 214, 0.12);
+  --tag-model-border: rgba(124, 77, 214, 0.38);
+  --tag-model-fg: #57309c;
   --picker-border: rgba(0, 0, 0, 0.12);
   --picker-hover: rgba(0, 0, 0, 0.065);
   --query-chip-border: rgba(0, 0, 0, 0.14);
@@ -26,6 +29,9 @@
     --tag-bg: rgba(96, 165, 250, 0.16);
     --tag-border: rgba(96, 165, 250, 0.42);
     --tag-fg: #bfdbfe;
+    --tag-model-bg: rgba(192, 132, 252, 0.16);
+    --tag-model-border: rgba(192, 132, 252, 0.42);
+    --tag-model-fg: #e9d5ff;
     --picker-border: rgba(255, 255, 255, 0.14);
     --picker-hover: rgba(255, 255, 255, 0.075);
     --query-chip-border: rgba(255, 255, 255, 0.16);
@@ -63,16 +69,31 @@ body {
   overflow: hidden;
 }
 
-/* A selected project lives at the left of the first line, select2-style. It is
-   out of flow so only that line is indented and the rest of the text starts at
-   the left edge. */
-.tag {
+/* The tags live at the left of the first line, select2-style: the row is out of
+   flow, so only that line is indented and the rest of the text starts at the
+   left edge. A project and a model can sit here together — the row is the only
+   thing the text has to make room for. */
+.tags {
   position: absolute;
   top: 18px;
   left: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.tags[hidden] {
+  display: none;
+}
+
+.tag {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   max-width: 240px;
   padding: 1px 4px 1px 9px;
   border: 1px solid var(--tag-border);
@@ -84,8 +105,24 @@ body {
   line-height: 1.5;
 }
 
+/* A model is a different kind of thing from a project, and the two can be side
+   by side, so the model wears its own colour and names itself. */
+.tag.is-model {
+  border-color: var(--tag-model-border);
+  background: var(--tag-model-bg);
+  color: var(--tag-model-fg);
+}
+
 .tag[hidden] {
   display: none;
+}
+
+.tag-prefix {
+  flex: none;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .tag-label {
@@ -327,6 +364,19 @@ body {
   font-size: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The row the Studio would run on without a tag, marked so the choice is seen
+   rather than guessed. */
+.picker-badge {
+  margin-left: 2px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--picker-hover);
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  vertical-align: 1px;
 }
 
 .picker-path {

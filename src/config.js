@@ -19,7 +19,8 @@
 // whether or not the config calls them; a call only moves them.
 //
 // `project` is the directory %p expands to when the input carries no project
-// tag; a tag selected in the launcher takes its place.
+// tag; a tag selected in the launcher takes its place. The model tag is not a
+// per-binding default: %m is the tagged model, or nothing at all.
 
 const fs = require('node:fs');
 const os = require('node:os');

@@ -1,9 +1,13 @@
 'use strict';
 
 const query = document.getElementById('query');
+const tags = document.getElementById('tags');
 const tag = document.getElementById('tag');
 const tagLabel = document.getElementById('tag-label');
 const tagRemove = document.getElementById('tag-remove');
+const modelTagEl = document.getElementById('model-tag');
+const modelTagLabel = document.getElementById('model-tag-label');
+const modelTagRemove = document.getElementById('model-tag-remove');
 const picker = document.getElementById('picker');
 const pickerInput = document.getElementById('picker-input');
 const pickerList = document.getElementById('picker-list');
@@ -15,13 +19,29 @@ const fileInput = document.getElementById('file-input');
 
 // Must match #query's max-height in launcher.css.
 const MAX_QUERY_HEIGHT = 600;
+// Must match .tags' `gap` in launcher.css.
+const TAG_GAP = 6;
 
-let currentTag = null;
+/**
+ * The tags the field carries. A project says where the conversation runs; a
+ * model says what it runs on. They compose: either alone is a whole tag, and
+ * neither at all is the binding's default project on the Studio's default
+ * model.
+ */
+let projectTag = null;
+let modelTag = null;
+
 let projects = [];
+/** The Studio's starred models, and the model it would use without a tag. */
+let models = [];
+let studioDefault = null;
 let matches = [];
 let cursor = 0;
 let pickerOpen = false;
+/** Which list the picker is showing: 'project', or 'model' for a `model:` search. */
+let pickerMode = 'project';
 let loadingProjects = false;
+let loadingModels = false;
 
 /**
  * Pictures in the query, each standing for one token in the text.
@@ -38,18 +58,23 @@ let photosBusy = false;
 let photosCancelled = false;
 
 /**
- * Indent the first text line by the tag's width so the tag sits in the text,
- * and keep the tag aligned with that line while the field scrolls.
+ * Indent the first text line by the tags' width so they sit in the text, and
+ * keep them aligned with that line while the field scrolls.
  */
 function updateTagLayout() {
-  if (!currentTag) {
+  const chips = [tag, modelTagEl].filter((chip) => !chip.hidden);
+  tags.hidden = chips.length === 0;
+  if (!chips.length) {
     query.style.textIndent = '0px';
-    tag.style.transform = '';
+    tags.style.transform = '';
     return;
   }
-  const width = Math.ceil(tag.getBoundingClientRect().width);
+  const width = Math.ceil(
+    chips.reduce((sum, chip) => sum + chip.getBoundingClientRect().width, 0) +
+      TAG_GAP * (chips.length - 1),
+  );
   query.style.textIndent = `${width + 10}px`;
-  tag.style.transform = `translateY(${-query.scrollTop}px)`;
+  tags.style.transform = `translateY(${-query.scrollTop}px)`;
 }
 
 function reportSize() {
@@ -428,20 +453,66 @@ function displayName(project) {
   return path.split('/').pop() || path;
 }
 
-/** Apply a tag locally and tell the main process which project Enter targets. */
-function setTag(next, { notify = true } = {}) {
-  const directory = next && typeof next.directory === 'string' ? next.directory.trim() : '';
-  currentTag = directory ? { directory, name: next.name || displayName({ directory }) } : null;
-
-  tag.hidden = !currentTag;
-  tagLabel.textContent = currentTag ? currentTag.name : '';
-  tag.title = currentTag ? currentTag.directory : '';
-  updateTagLayout();
-  if (notify) window.launcher.setTag(currentTag);
+/** A model's identity as one string, the way opencode names it. */
+function modelId(model) {
+  return `${model.providerID}/${model.id}`;
 }
 
-function clearTag() {
-  setTag(null);
+function displayModel(model) {
+  return model.name || model.id;
+}
+
+/** Draw both chips and tell the main process what Enter now targets. */
+function applyTags({ notify = true } = {}) {
+  tag.hidden = !projectTag;
+  tagLabel.textContent = projectTag ? projectTag.name : '';
+  tag.title = projectTag ? projectTag.directory : '';
+
+  modelTagEl.hidden = !modelTag;
+  modelTagLabel.textContent = modelTag ? displayModel(modelTag) : '';
+  modelTagEl.title = modelTag
+    ? `${modelTag.providerName || modelTag.providerID} · ${modelId(modelTag)}`
+    : '';
+
+  updateTagLayout();
+  if (notify) window.launcher.setTag({ project: projectTag, model: modelTag });
+}
+
+function setProjectTag(next, options) {
+  const directory = next && typeof next.directory === 'string' ? next.directory.trim() : '';
+  projectTag = directory ? { directory, name: next.name || displayName({ directory }) } : null;
+  applyTags(options);
+}
+
+function setModelTag(next, options) {
+  const providerID = next && typeof next.providerID === 'string' ? next.providerID.trim() : '';
+  const id = next && typeof next.id === 'string' ? next.id.trim() : '';
+  modelTag =
+    providerID && id
+      ? {
+          providerID,
+          id,
+          name: next.name || id,
+          providerName: next.providerName || providerID,
+        }
+      : null;
+  applyTags(options);
+}
+
+/** Both tags at once, as the main process hands them back after a handoff. */
+function setTags(next) {
+  setProjectTag(next && next.project ? next.project : null, { notify: false });
+  setModelTag(next && next.model ? next.model : null, { notify: false });
+  reportSize();
+}
+
+function clearProjectTag() {
+  setProjectTag(null);
+  reportSize();
+}
+
+function clearModelTag() {
+  setModelTag(null);
   reportSize();
 }
 
@@ -454,66 +525,149 @@ function matchScore(project, needle) {
   return -1;
 }
 
+/** A model is found by its name, its `providerID/id`, or its provider. */
+function modelScore(model, needle) {
+  const name = displayModel(model).toLowerCase();
+  const id = modelId(model).toLowerCase();
+  const provider = String(model.providerName || model.providerID).toLowerCase();
+  if (name === needle || id === needle) return 0;
+  if (name.startsWith(needle)) return 1;
+  if (name.includes(needle)) return 2;
+  if (id.includes(needle)) return 3;
+  if (provider.startsWith(needle)) return 4;
+  if (provider.includes(needle)) return 5;
+  return -1;
+}
+
+/**
+ * `model:` in the search field asks for the other list. The prefix is the whole
+ * switch, so a project search that happens to contain a colon is unaffected;
+ * `project:` names the ordinary list explicitly.
+ */
+const PICKER_PREFIX = /^\s*(project|model)\s*:\s*/i;
+
+/** What the picker is being asked for: which list, and the search term. */
+function pickerQuery() {
+  const raw = pickerInput.value;
+  const prefix = PICKER_PREFIX.exec(raw);
+  return {
+    kind: prefix ? prefix[1].toLowerCase() : 'project',
+    term: (prefix ? raw.slice(prefix[0].length) : raw).trim().toLowerCase(),
+  };
+}
+
+/** The search field's text says which list it is searching. */
+function updatePickerChrome() {
+  const model = pickerMode === 'model';
+  pickerInput.placeholder = model
+    ? 'Search favourite models…'
+    : 'Search opencode projects…';
+  pickerInput.setAttribute(
+    'aria-label',
+    model ? 'Search favourite models' : 'Search opencode projects',
+  );
+}
+
 function applyFilter() {
-  const needle = pickerInput.value.trim().toLowerCase();
-  if (!needle) {
-    matches = projects.slice();
+  const { kind, term } = pickerQuery();
+  pickerMode = kind;
+  const source = kind === 'model' ? models : projects;
+  const score = kind === 'model' ? modelScore : matchScore;
+
+  if (!term) {
+    matches = source.slice();
   } else {
-    matches = projects
-      .map((project) => ({ project, score: matchScore(project, needle) }))
+    matches = source
+      .map((entry) => ({ entry, score: score(entry, term) }))
       .filter((hit) => hit.score >= 0)
       .sort((a, b) => a.score - b.score)
-      .map((hit) => hit.project);
+      .map((hit) => hit.entry);
   }
 
+  updatePickerChrome();
   // A new search term puts the cursor back on the best match.
   cursor = 0;
   renderPicker();
 }
 
+function emptyMessage() {
+  if (pickerMode === 'model') {
+    return models.length
+      ? 'No matching models.'
+      : "No favourite models. Star models in the Studio's picker and they are offered here.";
+  }
+  if (!projects.length) return 'No opencode projects found.';
+  // The other list is worth naming only when there is something in it.
+  return models.length
+    ? 'No matching projects. Type model: to pick a model.'
+    : 'No matching projects.';
+}
+
+/** Whether a model is the one the Studio would use if no tag were set. */
+function isStudioDefault(model) {
+  return Boolean(
+    studioDefault &&
+      studioDefault.providerID === model.providerID &&
+      studioDefault.id === model.id,
+  );
+}
+
+function pickerRow(entry, index) {
+  const model = pickerMode === 'model';
+  const row = document.createElement('div');
+  row.className = index === cursor ? 'picker-row is-cursor' : 'picker-row';
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', index === cursor ? 'true' : 'false');
+  row.dataset.index = String(index);
+  row.title = model
+    ? `${entry.providerName || entry.providerID} · ${modelId(entry)}`
+    : entry.directory;
+
+  const name = document.createElement('span');
+  name.className = 'picker-name';
+  name.textContent = model ? displayModel(entry) : displayName(entry);
+  if (model && isStudioDefault(entry)) {
+    const badge = document.createElement('span');
+    badge.className = 'picker-badge';
+    badge.textContent = 'default';
+    badge.title = "The Studio's own default, used when no model is tagged";
+    name.append(' ', badge);
+  }
+
+  const pathEl = document.createElement('span');
+  pathEl.className = 'picker-path';
+  pathEl.textContent = model
+    ? `${entry.providerName || entry.providerID} · ${modelId(entry)}`
+    : entry.directory;
+
+  row.append(name, pathEl);
+  row.addEventListener('mousedown', (event) => {
+    event.preventDefault();
+    choose(entry);
+  });
+  return row;
+}
+
 function renderPicker() {
   pickerList.replaceChildren();
 
-  if (loadingProjects) {
+  const loading = pickerMode === 'model' ? loadingModels : loadingProjects;
+  if (loading) {
     pickerCount.textContent = '';
-    pickerEmpty.textContent = 'Loading opencode projects…';
+    pickerEmpty.textContent =
+      pickerMode === 'model' ? "Reading the Studio's favourite models…" : 'Loading opencode projects…';
     pickerEmpty.hidden = false;
     reportSize();
     return;
   }
 
-  pickerCount.textContent = `${matches.length}/${projects.length}`;
+  const source = pickerMode === 'model' ? models : projects;
+  pickerCount.textContent = `${matches.length}/${source.length}`;
   pickerEmpty.hidden = matches.length > 0;
-  if (matches.length === 0) {
-    pickerEmpty.textContent = projects.length
-      ? 'No matching projects.'
-      : 'No opencode projects found.';
-  }
+  if (matches.length === 0) pickerEmpty.textContent = emptyMessage();
 
   const fragment = document.createDocumentFragment();
-  matches.forEach((project, index) => {
-    const row = document.createElement('div');
-    row.className = index === cursor ? 'picker-row is-cursor' : 'picker-row';
-    row.setAttribute('role', 'option');
-    row.setAttribute('aria-selected', index === cursor ? 'true' : 'false');
-    row.dataset.index = String(index);
-    row.title = project.directory;
-
-    const name = document.createElement('span');
-    name.className = 'picker-name';
-    name.textContent = displayName(project);
-
-    const pathEl = document.createElement('span');
-    pathEl.className = 'picker-path';
-    pathEl.textContent = project.directory;
-
-    row.append(name, pathEl);
-    row.addEventListener('mousedown', (event) => {
-      event.preventDefault();
-      choose(project);
-    });
-    fragment.append(row);
-  });
+  matches.forEach((entry, index) => fragment.append(pickerRow(entry, index)));
 
   pickerList.append(fragment);
   const active = pickerList.children[cursor];
@@ -535,9 +689,10 @@ function pageSize() {
   return Math.max(1, Math.floor(pickerList.clientHeight / height));
 }
 
-function choose(project) {
-  if (!project) return;
-  setTag(project);
+function choose(entry) {
+  if (!entry) return;
+  if (pickerMode === 'model') setModelTag(entry);
+  else setProjectTag(entry);
   closePicker();
   query.focus();
   placeCaretAtEnd();
@@ -554,11 +709,16 @@ function openPicker() {
   window.launcher.setPickerOpen(true);
 
   projects = [];
+  models = [];
+  studioDefault = null;
   matches = [];
   cursor = 0;
+  pickerMode = 'project';
   loadingProjects = true;
+  loadingModels = true;
   pickerInput.value = '';
   picker.hidden = false;
+  updatePickerChrome();
   pickerEmpty.textContent = 'Loading opencode projects…';
   pickerEmpty.hidden = false;
   pickerCount.textContent = '';
@@ -567,6 +727,8 @@ function openPicker() {
 
   pickerInput.focus();
 
+  // Both lists are asked for at once: the project list is what is on screen,
+  // and the model list is already in hand by the time a `model:` is typed.
   window.launcher
     .listProjects()
     .then((list) => {
@@ -583,19 +745,40 @@ function openPicker() {
       pickerEmpty.textContent = 'Could not load opencode projects.';
       pickerEmpty.hidden = false;
     });
+
+  window.launcher
+    .listModels()
+    .then((payload) => {
+      if (!pickerOpen) return;
+      models = Array.isArray(payload?.favorites) ? payload.favorites : [];
+      studioDefault = payload?.default || null;
+      loadingModels = false;
+      if (pickerMode === 'model') applyFilter();
+    })
+    .catch(() => {
+      if (!pickerOpen) return;
+      models = [];
+      studioDefault = null;
+      loadingModels = false;
+      if (pickerMode === 'model') applyFilter();
+    });
 }
 
 function closePicker({ focus = true } = {}) {
   if (!pickerOpen) return;
   pickerOpen = false;
   loadingProjects = false;
+  loadingModels = false;
   window.launcher.setPickerOpen(false);
 
   picker.hidden = true;
   pickerInput.value = '';
   matches = [];
   projects = [];
+  models = [];
+  studioDefault = null;
   cursor = 0;
+  pickerMode = 'project';
   pickerList.replaceChildren();
 
   if (focus) query.focus();
@@ -626,11 +809,16 @@ query.addEventListener('keydown', (event) => {
     return;
   }
 
-  // The tag is the first thing in the field, so Backspace on an empty query
-  // removes it, as select2 does.
-  if (event.key === 'Backspace' && serialize() === '' && parts.length === 0 && currentTag) {
-    event.preventDefault();
-    clearTag();
+  // The tags are the first thing in the field, so Backspace on an empty query
+  // takes the last one off, as select2 does: the model first, then the project.
+  if (event.key === 'Backspace' && serialize() === '' && parts.length === 0) {
+    if (modelTag) {
+      event.preventDefault();
+      clearModelTag();
+    } else if (projectTag) {
+      event.preventDefault();
+      clearProjectTag();
+    }
   }
 });
 
@@ -750,7 +938,13 @@ pickerInput.addEventListener('keydown', (event) => {
 });
 
 tagRemove.addEventListener('click', () => {
-  clearTag();
+  clearProjectTag();
+  query.focus();
+  placeCaretAtEnd();
+});
+
+modelTagRemove.addEventListener('click', () => {
+  clearModelTag();
   query.focus();
   placeCaretAtEnd();
 });
@@ -766,10 +960,7 @@ window.launcher.onSetQuery((text) => {
   reportSize();
 });
 
-window.launcher.onSetTag((next) => {
-  setTag(next, { notify: false });
-  reportSize();
-});
+window.launcher.onSetTag((next) => setTags(next));
 
 window.launcher.onClosePicker(() => closePicker({ focus: false }));
 
