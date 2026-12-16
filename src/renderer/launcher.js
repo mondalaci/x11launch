@@ -125,6 +125,27 @@ function placeChips() {
   const last = modelChip.chip;
   if (query.firstChild !== first) query.insertBefore(first, query.firstChild);
   if (first.nextSibling !== last) query.insertBefore(last, first.nextSibling);
+  keepCaretHolder();
+}
+
+/**
+ * Keep a text node behind the tags for the caret to rest in.
+ *
+ * A caret that has no text node to be inside — an empty field, or one the tags
+ * were just put into — is drawn on the chip's own edge, where the room asked
+ * for after the chip does not count, so the tag and the caret touch. One
+ * zero-width space is that text node: the serializer drops it, the empty-text
+ * tests step over it, and the chip's margin becomes the room the caret rests in.
+ */
+function keepCaretHolder() {
+  const last = modelChip.chip;
+  if (last.hidden && projectChip.chip.hidden) return;
+  const next = last.nextSibling;
+  if (next && next.nodeType === Node.TEXT_NODE) {
+    if (!next.data) next.data = '\u200b';
+    return;
+  }
+  last.after(document.createTextNode('\u200b'));
 }
 
 /** The field's own nodes that sit ahead of a chip and are not chips. */
@@ -1114,6 +1135,7 @@ window.launcher.onSetQuery((text) => {
   // handoff) replaces the text only.
   query.replaceChildren(projectChip.chip, modelChip.chip);
   if (text) query.append(document.createTextNode(text));
+  keepCaretHolder();
   clearParts();
   placeCaretAtEnd();
   reportSize();
