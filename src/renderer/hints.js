@@ -2,20 +2,22 @@
 
 const bar = document.getElementById('bar');
 
-let pending = null;
-
 function reportSize() {
-  pending = null;
+  // Measure the bar at its natural width, not the window's current width:
+  // the window is sized from this report but starts at the last guess (900px
+  // on first show), so capping the layout there would wrap the bar at that
+  // guess and report the wrapped width back, pinning it. max-width still
+  // caps the natural width at 1600px, so a bar that wide reports the height
+  // it actually wraps to.
+  bar.style.flexShrink = '0';
+  bar.style.width = 'max-content';
   const rect = bar.getBoundingClientRect();
+  bar.style.width = '';
+  bar.style.flexShrink = '';
   window.hints.reportSize({
     width: Math.ceil(rect.width),
     height: Math.ceil(rect.height),
   });
-}
-
-function scheduleReport() {
-  if (pending !== null) return;
-  pending = requestAnimationFrame(reportSize);
 }
 
 function pill(entry) {
@@ -63,8 +65,8 @@ window.hints.onSetHints((entries) => {
     row.append(pill(entry));
   }
   bar.replaceChildren(fragment);
-  scheduleReport();
+  reportSize();
 });
 
-document.fonts.ready.then(scheduleReport);
-scheduleReport();
+document.fonts.ready.then(reportSize);
+reportSize();
