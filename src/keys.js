@@ -152,7 +152,7 @@ function acceleratorLabel(accel) {
 // with kind "builtin", and the bar takes those from the binding itself, since a
 // config may have moved them.
 const LAUNCHER_HINTS = [
-  { accelerator: 'Tab', dest: 'project / model' },
+  { accelerator: 'Tab', dest: 'project / model / effort' },
   { accelerator: 'Control+I', dest: 'file' },
   { accelerator: 'Control+Shift+I', dest: 'google photos' },
 ];

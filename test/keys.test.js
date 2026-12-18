@@ -90,7 +90,7 @@ test('adds the launcher\'s own keys to the hint bar', () => {
     { accel: parseAccelerator('Alt+G'), dest: 'google', kind: 'shell' },
   ]);
   assert.deepEqual(entries, [
-    { key: 'Tab', dest: 'project / model', group: 'native' },
+    { key: 'Tab', dest: 'project / model / effort', group: 'native' },
     { key: 'Ctrl+I', dest: 'file', group: 'native' },
     { key: 'Ctrl+Shift+I', dest: 'google photos', group: 'native' },
     { key: 'Alt+G', dest: 'google', group: 'config' },
@@ -114,7 +114,7 @@ test('a config binding replaces the built-in pill on its accelerator', () => {
     { accel: parseAccelerator('Control+I'), dest: 'import', kind: 'shell' },
   ]);
   assert.deepEqual(entries, [
-    { key: 'Tab', dest: 'project / model', group: 'native' },
+    { key: 'Tab', dest: 'project / model / effort', group: 'native' },
     { key: 'Ctrl+Shift+I', dest: 'google photos', group: 'native' },
     { key: 'Ctrl+I', dest: 'import', group: 'config' },
   ]);

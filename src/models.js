@@ -15,9 +15,14 @@
 //
 // A model is named by `providerID/id`, the identity both the Studio and
 // opencode use, so a tag survives a provider being reordered in the picker.
+// Each model also publishes its own effort levels (the Studio's "variants"):
+// they are model-specific, so the picker offers the variants of the tagged
+// model, or of the default model when none is tagged.
 
 /** Where the Studio listens for handoffs, `/focus`, `/status` and `/models`. */
 const DEFAULT_PORT = 45998;
+const MAX_VARIANTS = 32;
+const MAX_VARIANT_LENGTH = 80;
 
 function studioPort(env = process.env) {
   const value = Number.parseInt((env.X11LAUNCH_STUDIO_PORT || '').trim(), 10);
@@ -35,13 +40,31 @@ function modelKey(model) {
   return providerID && id ? `${providerID}/${id}` : '';
 }
 
+/** The variant ids a published model offers, cleaned and deduplicated. */
+function normalizeVariants(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const variants = [];
+  for (const value of raw) {
+    if (typeof value !== 'string') continue;
+    const id = value.trim().slice(0, MAX_VARIANT_LENGTH);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    variants.push(id);
+    if (variants.length >= MAX_VARIANTS) break;
+  }
+  return variants;
+}
+
 /**
  * A published model reduced to what the picker draws.
  *
  * The endpoint is local, but it is still an interface between two programs:
  * anything malformed is dropped rather than trusted. `name` is the friendly
  * name the Studio's catalogue knows; the raw id stands in when it has none, and
- * the provider name likewise falls back to the provider id.
+ * the provider name likewise falls back to the provider id. `variants` are the
+ * model's own effort levels; an older Studio that publishes none reads as an
+ * empty list rather than failing the model.
  */
 function normalizeModel(entry) {
   if (!entry || typeof entry !== 'object') return null;
@@ -50,7 +73,13 @@ function normalizeModel(entry) {
   if (!providerID || !id) return null;
   const name = typeof entry.name === 'string' ? entry.name.trim() : '';
   const providerName = typeof entry.providerName === 'string' ? entry.providerName.trim() : '';
-  return { providerID, id, name: name || id, providerName: providerName || providerID };
+  return {
+    providerID,
+    id,
+    name: name || id,
+    providerName: providerName || providerID,
+    variants: normalizeVariants(entry.variants),
+  };
 }
 
 /** The studio's `/models` payload, with unusable rows and repeats left out. */
@@ -94,10 +123,17 @@ async function listModels({
   }
 }
 
-/** What a handoff carries for a model tag: its identity, not its label. */
-function handoffModel(model) {
+/**
+ * What a handoff carries for a model and effort tag: the identity, not the
+ * label, with `variant` present only when an effort was chosen.
+ */
+function handoffModel(model, variant = '') {
   const normalized = normalizeModel(model);
-  return normalized ? { providerID: normalized.providerID, id: normalized.id } : null;
+  if (!normalized) return null;
+  const effort = typeof variant === 'string' ? variant.trim().slice(0, MAX_VARIANT_LENGTH) : '';
+  return effort
+    ? { providerID: normalized.providerID, id: normalized.id, variant: effort }
+    : { providerID: normalized.providerID, id: normalized.id };
 }
 
 module.exports = {
@@ -107,5 +143,6 @@ module.exports = {
   modelKey,
   modelsUrl,
   normalizeModels,
+  normalizeVariants,
   studioPort,
 };

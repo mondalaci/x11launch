@@ -10,6 +10,7 @@ const {
   modelKey,
   modelsUrl,
   normalizeModels,
+  normalizeVariants,
   studioPort,
 } = require('../src/models');
 
@@ -18,6 +19,7 @@ const DEEPSEEK = {
   id: 'deepseek/deepseek-v4.1-flash',
   name: 'DeepSeek V4.1 Flash',
   providerName: 'OpenRouter',
+  variants: ['low', 'medium', 'high'],
 };
 
 test('names the endpoint the Studio listens on', () => {
@@ -55,6 +57,7 @@ test('keeps well-shaped faves and drops the rest', () => {
       id: 'claude-opus-4',
       name: 'Claude Opus 4',
       providerName: 'anthropic',
+      variants: [],
     },
   ]);
   assert.deepEqual(fallback, {
@@ -62,7 +65,17 @@ test('keeps well-shaped faves and drops the rest', () => {
     id: 'claude-opus-4',
     name: 'claude-opus-4',
     providerName: 'anthropic',
+    variants: [],
   });
+});
+
+test('cleans and deduplicates the effort levels a model publishes', () => {
+  assert.deepEqual(
+    normalizeVariants([' low ', 'high', '', null, 4, 'low', 'x'.repeat(100)]),
+    ['low', 'high', 'x'.repeat(80)],
+  );
+  assert.deepEqual(normalizeVariants('high'), []);
+  assert.deepEqual(normalizeVariants(undefined), []);
 });
 
 test('a payload with nothing usable reads as no models', () => {
@@ -96,8 +109,17 @@ test('an absent Studio is an empty list, not a failure', async () => {
   assert.deepEqual(await listModels({ fetchImpl: broken }), { favorites: [], default: null });
 });
 
-test('a handoff carries the model identity alone', () => {
+test('a handoff carries the model identity, with variant only when an effort is set', () => {
   assert.deepEqual(handoffModel(DEEPSEEK), {
+    providerID: 'openrouter',
+    id: 'deepseek/deepseek-v4.1-flash',
+  });
+  assert.deepEqual(handoffModel(DEEPSEEK, ' high '), {
+    providerID: 'openrouter',
+    id: 'deepseek/deepseek-v4.1-flash',
+    variant: 'high',
+  });
+  assert.deepEqual(handoffModel(DEEPSEEK, '   '), {
     providerID: 'openrouter',
     id: 'deepseek/deepseek-v4.1-flash',
   });

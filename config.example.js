@@ -28,10 +28,11 @@ module.exports = ({ shortcut, submit, historyPrev, historyNext }) => {
   // Studio is the desktop client, and it listens for handoffs on a fixed
   // loopback port. `%i` is a JSON file the launcher writes for this act: the
   // project, the prompt and every picture pasted into it, anchored between the
-  // words they were placed between. A model tag rides along as `model`, and
-  // without one Studio uses its own default model. The text-only
-  // `?directory=&query=` form still works, but the body is what carries images
-  // and the model.
+  // words they were placed between. A model tag rides along as `model`, with
+  // its effort as `model.variant`; without a model tag Studio uses its own
+  // default model (an effort tag then carries that default model's identity).
+  // The text-only `?directory=&query=` form still works, but the body is what
+  // carries images and the model.
   const handoff = (params = '') =>
     `curl -fsS -o /dev/null -m 5 -X POST -H "content-type: application/json" --data-binary "@%i" "http://127.0.0.1:45998/handoff${params}"`;
 

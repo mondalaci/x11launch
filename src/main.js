@@ -32,7 +32,7 @@ const {
 } = require('./keys');
 const { expandCommand, runCommand } = require('./command');
 const { QueryHistory } = require('./history');
-const { listModels, modelKey } = require('./models');
+const { handoffModel, listModels, modelKey } = require('./models');
 const { listProjects, projectName } = require('./projects');
 
 const WIDTH = 720;
@@ -81,6 +81,12 @@ let currentParts = [];
 let currentTag = null;
 /** The model tag's identity, or null when Enter should use the Studio's own default. */
 let currentModel = null;
+/**
+ * The effort tag: the variant id and the model it belongs to. Without a model
+ * tag the target is the Studio's default model, so the handoff still carries a
+ * concrete model with that variant.
+ */
+let currentEffort = null;
 let tagPickerOpen = false;
 let preLauncherWid = null;
 
@@ -139,8 +145,11 @@ function plainQuery() {
  * the text, so editing around a picture keeps its place without the renderer
  * sending byte-sized offsets on every keystroke.
  *
- * A model tag travels as its identity alone. Without one the payload carries no
- * model at all, which is how the Studio is told to use its own default.
+ * A model tag travels as its identity alone plus, when an effort tag is set,
+ * the model's `variant`. Without a model tag the payload carries no model at
+ * all, which is how the Studio is told to use its own default; an effort tag
+ * without a model tag carries the default model with that variant so the
+ * Studio still receives it.
  */
 function writeHandoff(project) {
   const files = currentParts
@@ -151,15 +160,25 @@ function writeHandoff(project) {
       return entry;
     })
     .filter((entry) => entry.dataUrl);
+  const baseModel = currentModel || (currentEffort ? currentEffort : null);
+  const model = handoffModel(baseModel, currentEffort?.variant || '');
   try {
     fs.mkdirSync(HANDOFF_DIR, { recursive: true, mode: 0o700 });
     const file = path.join(HANDOFF_DIR, `handoff-${process.pid}.json`);
     const payload = { directory: project, text: currentQuery, files };
-    if (currentModel) payload.model = currentModel;
+    if (model) payload.model = model;
     fs.writeFileSync(file, JSON.stringify(payload), { mode: 0o600 });
     if (handoffPath && handoffPath !== file) fs.rmSync(handoffPath, { force: true });
     handoffPath = file;
-    logDebug('handoff written', file, files.length, 'files', modelKey(currentModel) || 'no model');
+    logDebug(
+      'handoff written',
+      file,
+      files.length,
+      'files',
+      model
+        ? `${model.providerID}/${model.id}${model.variant ? `@${model.variant}` : ''}`
+        : 'no model',
+    );
     return file;
   } catch (err) {
     console.error(`x11launch: could not write handoff payload: ${err.message}`);
@@ -395,6 +414,7 @@ function createLauncher() {
     // A fresh renderer starts with no tags and no picker, and no pictures.
     currentTag = null;
     currentModel = null;
+    currentEffort = null;
     currentParts = [];
     tagPickerOpen = false;
     if (launcher) launcher.webContents.send('measure');
@@ -550,10 +570,11 @@ function setQuery(text) {
   if (launcher) launcher.webContents.send('set-query', text);
 }
 
-/** Drop both tags: the renderer redraws its field without either chip. */
+/** Drop every tag: the renderer redraws its field without any chip. */
 function clearTags() {
   currentTag = null;
   currentModel = null;
+  currentEffort = null;
   if (launcher) launcher.webContents.send('set-tag', null);
 }
 
@@ -724,21 +745,38 @@ ipcMain.on('parts-changed', (event, parts) => {
 });
 
 /**
- * The two tags, as the renderer applied them: a project to run in and a model
- * to run on. Both are optional and independent — a model on its own runs in the
- * binding's default project, a project on its own runs on the Studio's default
- * model — so the renderer sends them together and each is validated on its own.
+ * The three tags, as the renderer applied them: a project to run in, a model
+ * to run on, and an effort (Studio variant) for that model. They are optional
+ * and compose — a model on its own runs in the binding's default project, a
+ * project on its own runs on the Studio's default model — so the renderer
+ * sends them together and each is validated on its own. An effort names the
+ * model it belongs to (the tagged one, or the Studio default) because effort
+ * levels are model-specific.
  */
 ipcMain.on('tag-changed', (event, tags) => {
   if (!launcher || event.sender !== launcher.webContents) return;
   const tag = tags && typeof tags === 'object' ? tags.project : null;
   const model = tags && typeof tags === 'object' ? tags.model : null;
+  const effort = tags && typeof tags === 'object' ? tags.effort : null;
   const directory = tag && typeof tag.directory === 'string' ? tag.directory.trim() : '';
   const providerID = model && typeof model.providerID === 'string' ? model.providerID.trim() : '';
   const id = model && typeof model.id === 'string' ? model.id.trim() : '';
+  const variant = effort && typeof effort.variant === 'string' ? effort.variant.trim() : '';
+  const effortProviderID =
+    effort && typeof effort.providerID === 'string' ? effort.providerID.trim() : '';
+  const effortId = effort && typeof effort.id === 'string' ? effort.id.trim() : '';
   currentTag = directory ? { directory, name: projectName(directory) } : null;
   currentModel = providerID && id ? { providerID, id } : null;
-  logDebug('tags ->', currentTag, modelKey(currentModel) || 'no model');
+  currentEffort =
+    variant && effortProviderID && effortId
+      ? { variant, providerID: effortProviderID, id: effortId }
+      : null;
+  logDebug(
+    'tags ->',
+    currentTag,
+    modelKey(currentModel) || 'no model',
+    currentEffort ? `effort ${currentEffort.variant}` : 'no effort',
+  );
 });
 
 ipcMain.on('tag-picker-state', (event, open) => {

@@ -12,6 +12,9 @@
   --tag-model-bg: rgba(124, 77, 214, 0.12);
   --tag-model-border: rgba(124, 77, 214, 0.38);
   --tag-model-fg: #57309c;
+  --tag-effort-bg: rgba(18, 146, 102, 0.12);
+  --tag-effort-border: rgba(18, 146, 102, 0.38);
+  --tag-effort-fg: #0f5f43;
   --picker-border: rgba(0, 0, 0, 0.12);
   --picker-hover: rgba(0, 0, 0, 0.065);
   --query-chip-border: rgba(0, 0, 0, 0.14);
@@ -32,6 +35,9 @@
     --tag-model-bg: rgba(192, 132, 252, 0.16);
     --tag-model-border: rgba(192, 132, 252, 0.42);
     --tag-model-fg: #e9d5ff;
+    --tag-effort-bg: rgba(52, 211, 153, 0.16);
+    --tag-effort-border: rgba(52, 211, 153, 0.42);
+    --tag-effort-fg: #a7f3d0;
     --picker-border: rgba(255, 255, 255, 0.14);
     --picker-hover: rgba(255, 255, 255, 0.075);
     --query-chip-border: rgba(255, 255, 255, 0.16);
@@ -91,12 +97,18 @@ body {
   user-select: none;
 }
 
-/* A model is a different kind of thing from a project, and the two can sit side
-   by side, so the model wears its own colour and names itself. */
+/* A model and an effort are different kinds of thing from a project, and they
+   can sit side by side, so each wears its own colour and names itself. */
 .tag.is-model {
   border-color: var(--tag-model-border);
   background: var(--tag-model-bg);
   color: var(--tag-model-fg);
+}
+
+.tag.is-effort {
+  border-color: var(--tag-effort-border);
+  background: var(--tag-effort-bg);
+  color: var(--tag-effort-fg);
 }
 
 .tag[hidden] {

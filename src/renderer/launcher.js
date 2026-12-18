@@ -15,12 +15,17 @@ const MAX_QUERY_HEIGHT = 600;
 
 /**
  * The tags the field carries. A project says where the conversation runs; a
- * model says what it runs on. They compose: either alone is a whole tag, and
- * neither at all is the binding's default project on the Studio's default
- * model.
+ * model says what it runs on; an effort says how hard that model thinks. They
+ * compose: any subset is allowed, and none at all is the binding's default
+ * project on the Studio's default model at its own default effort.
+ *
+ * Effort levels are model-specific (the Studio calls them variants), so an
+ * effort belongs to the tagged model, or to the Studio's default model when no
+ * model is tagged.
  */
 let projectTag = null;
 let modelTag = null;
+let effortTag = null;
 
 let projects = [];
 /** The Studio's starred models, and the model it would use without a tag. */
@@ -29,8 +34,9 @@ let studioDefault = null;
 let matches = [];
 let cursor = 0;
 let pickerOpen = false;
-/** Which list the picker is showing: 'project', or 'model' for a `model:` search. */
+/** Which list the picker is showing: 'project', 'model' or 'effort'. */
 let pickerMode = 'project';
+let effortChoices = [];
 let loadingProjects = false;
 let loadingModels = false;
 
@@ -59,17 +65,18 @@ let photosCancelled = false;
  * no words of the query — the serializer skips it by its kind — and the words
  * are kept behind it, so the tags stay at the front of the input.
  */
-function createTagChip({ model = false } = {}) {
+function createTagChip({ kind = 'project' } = {}) {
   const chip = document.createElement('span');
-  chip.className = model ? 'tag is-model' : 'tag';
+  chip.className = kind === 'project' ? 'tag' : `tag is-${kind}`;
   chip.contentEditable = 'false';
   chip.dataset.kind = 'tag';
+  chip.dataset.tagKind = kind;
   chip.hidden = true;
 
-  if (model) {
+  if (kind !== 'project') {
     const prefix = document.createElement('span');
     prefix.className = 'tag-prefix';
-    prefix.textContent = 'model';
+    prefix.textContent = kind;
     prefix.setAttribute('aria-hidden', 'true');
     chip.append(prefix);
   }
@@ -83,14 +90,15 @@ function createTagChip({ model = false } = {}) {
   remove.className = 'tag-remove';
   remove.tabIndex = -1;
   remove.textContent = '×';
-  remove.setAttribute('aria-label', model ? 'Remove model tag' : 'Remove project tag');
+  remove.setAttribute('aria-label', `Remove ${kind} tag`);
   // The button keeps the caret where it was, so removing a chip with the mouse
   // does not also move the reader's place in the words.
   remove.addEventListener('mousedown', (event) => event.preventDefault());
   remove.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (model) clearModelTag();
+    if (kind === 'model') clearModelTag();
+    else if (kind === 'effort') clearEffortTag();
     else clearProjectTag();
     query.focus();
   });
@@ -99,9 +107,10 @@ function createTagChip({ model = false } = {}) {
   return { chip, label };
 }
 
-const projectChip = createTagChip();
-const modelChip = createTagChip({ model: true });
-query.append(projectChip.chip, modelChip.chip);
+const projectChip = createTagChip({ kind: 'project' });
+const modelChip = createTagChip({ kind: 'model' });
+const effortChip = createTagChip({ kind: 'effort' });
+query.append(projectChip.chip, modelChip.chip, effortChip.chip);
 
 function isEmptyText(node) {
   return node.nodeType === Node.TEXT_NODE && (node.data || '').replace(/\u200b/g, '') === '';
@@ -119,12 +128,14 @@ function paintTagChip(handle, tag, title) {
   chip.title = tag ? title : '';
 }
 
-/** Put both chips at the front of the field, in the order they are drawn. */
+/** Put every chip at the front of the field, in the order they are drawn. */
 function placeChips() {
   const first = projectChip.chip;
-  const last = modelChip.chip;
+  const middle = modelChip.chip;
+  const last = effortChip.chip;
   if (query.firstChild !== first) query.insertBefore(first, query.firstChild);
-  if (first.nextSibling !== last) query.insertBefore(last, first.nextSibling);
+  if (first.nextSibling !== middle) query.insertBefore(middle, first.nextSibling);
+  if (middle.nextSibling !== last) query.insertBefore(last, middle.nextSibling);
   keepCaretHolder();
 }
 
@@ -138,8 +149,8 @@ function placeChips() {
  * tests step over it, and the chip's margin becomes the room the caret rests in.
  */
 function keepCaretHolder() {
-  const last = modelChip.chip;
-  if (last.hidden && projectChip.chip.hidden) return;
+  const last = effortChip.chip;
+  if (last.hidden && modelChip.chip.hidden && projectChip.chip.hidden) return;
   const next = last.nextSibling;
   if (next && next.nodeType === Node.TEXT_NODE) {
     if (!next.data) next.data = '\u200b';
@@ -167,7 +178,7 @@ function wordsBefore(chip) {
  * the words move, so the reader keeps the position they were typing at.
  */
 function keepChipsFirst() {
-  const chips = [projectChip.chip, modelChip.chip];
+  const chips = [projectChip.chip, modelChip.chip, effortChip.chip];
   const last = chips[chips.length - 1];
   if (chips.every((chip) => chip.hidden)) return;
 
@@ -241,6 +252,7 @@ function tagBesideCaret(range, direction) {
 function dropTagChip(chip) {
   if (chip === projectChip.chip) clearProjectTag();
   else if (chip === modelChip.chip) clearModelTag();
+  else if (chip === effortChip.chip) clearEffortTag();
 }
 
 function reportSize() {
@@ -627,7 +639,28 @@ function displayModel(model) {
   return model.name || model.id;
 }
 
-/** Draw both chips and tell the main process what Enter now targets. */
+/** A variant id as a chip and picker row show it. */
+function effortLabel(variant) {
+  const text = String(variant || '').trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+}
+
+/** The model whose effort levels are on offer: the tagged one, else Studio default. */
+function effortTarget() {
+  return modelTag || studioDefault;
+}
+
+function effortVariants() {
+  const target = effortTarget();
+  return target && Array.isArray(target.variants) ? target.variants : [];
+}
+
+/** Drop an effort tag the effective model no longer offers. */
+function reconcileEffort() {
+  if (effortTag && !effortVariants().includes(effortTag)) effortTag = null;
+}
+
+/** Draw every chip and tell the main process what Enter now targets. */
 function drawTags({ notify = true } = {}) {
   paintTagChip(projectChip, projectTag, projectTag ? projectTag.directory : '');
   paintTagChip(
@@ -635,8 +668,25 @@ function drawTags({ notify = true } = {}) {
     modelTag,
     modelTag ? `${modelTag.providerName || modelTag.providerID} · ${modelId(modelTag)}` : '',
   );
+  const target = effortTarget();
+  paintTagChip(
+    effortChip,
+    effortTag ? { name: effortLabel(effortTag) } : null,
+    effortTag && target
+      ? `Effort ${effortLabel(effortTag)} for ${target.providerName || target.providerID} · ${modelId(target)}`
+      : '',
+  );
   placeChips();
-  if (notify) window.launcher.setTag({ project: projectTag, model: modelTag });
+  if (notify) {
+    window.launcher.setTag({
+      project: projectTag,
+      model: modelTag,
+      effort:
+        effortTag && target
+          ? { variant: effortTag, providerID: target.providerID, id: target.id }
+          : null,
+    });
+  }
 }
 
 function setProjectTag(next, options) {
@@ -648,6 +698,7 @@ function setProjectTag(next, options) {
 function setModelTag(next, options) {
   const providerID = next && typeof next.providerID === 'string' ? next.providerID.trim() : '';
   const id = next && typeof next.id === 'string' ? next.id.trim() : '';
+  const variants = Array.isArray(next?.variants) ? next.variants : [];
   modelTag =
     providerID && id
       ? {
@@ -655,15 +706,24 @@ function setModelTag(next, options) {
           id,
           name: next.name || id,
           providerName: next.providerName || providerID,
+          variants,
         }
       : null;
+  reconcileEffort();
   drawTags(options);
 }
 
-/** Both tags at once, as the main process hands them back after a handoff. */
+function setEffortTag(next, options) {
+  const variant = typeof next === 'string' ? next.trim() : '';
+  effortTag = variant && effortVariants().includes(variant) ? variant : null;
+  drawTags(options);
+}
+
+/** Every tag at once, as the main process hands them back after a handoff. */
 function setTags(next) {
   setProjectTag(next && next.project ? next.project : null, { notify: false });
   setModelTag(next && next.model ? next.model : null, { notify: false });
+  setEffortTag(next && next.effort ? next.effort.variant : null, { notify: false });
   reportSize();
 }
 
@@ -674,6 +734,11 @@ function clearProjectTag() {
 
 function clearModelTag() {
   setModelTag(null);
+  reportSize();
+}
+
+function clearEffortTag() {
+  setEffortTag(null);
   reportSize();
 }
 
@@ -694,7 +759,12 @@ function adoptChipRemovals() {
     modelTag = null;
     changed = true;
   }
+  if (effortTag && !query.contains(effortChip.chip)) {
+    effortTag = null;
+    changed = true;
+  }
   if (!changed) return;
+  reconcileEffort();
   placeChips();
   drawTags();
 }
@@ -722,12 +792,21 @@ function modelScore(model, needle) {
   return -1;
 }
 
+function effortScore(variant, needle) {
+  const name = String(variant).toLowerCase();
+  if (name === needle) return 0;
+  if (name.startsWith(needle)) return 1;
+  if (name.includes(needle)) return 2;
+  return -1;
+}
+
 /**
- * `model:` in the search field asks for the other list. The prefix is the whole
- * switch, so a project search that happens to contain a colon is unaffected;
- * `project:` names the ordinary list explicitly.
+ * `model:` in the search field asks for the models, `effort:` for the effort
+ * levels of the tagged model (or the Studio's default when none is tagged).
+ * The prefix is the whole switch, so a project search that happens to contain
+ * a colon is unaffected; `project:` names the ordinary list explicitly.
  */
-const PICKER_PREFIX = /^\s*(project|model)\s*:\s*/i;
+const PICKER_PREFIX = /^\s*(project|model|effort)\s*:\s*/i;
 
 /** What the picker is being asked for: which list, and the search term. */
 function pickerQuery() {
@@ -741,6 +820,14 @@ function pickerQuery() {
 
 /** The search field's text says which list it is searching. */
 function updatePickerChrome() {
+  if (pickerMode === 'effort') {
+    const target = effortTarget();
+    pickerInput.placeholder = target
+      ? `Search effort for ${displayModel(target)}…`
+      : 'Search effort levels…';
+    pickerInput.setAttribute('aria-label', 'Search effort levels');
+    return;
+  }
   const model = pickerMode === 'model';
   pickerInput.placeholder = model
     ? 'Search favourite models…'
@@ -754,8 +841,10 @@ function updatePickerChrome() {
 function applyFilter() {
   const { kind, term } = pickerQuery();
   pickerMode = kind;
-  const source = kind === 'model' ? models : projects;
-  const score = kind === 'model' ? modelScore : matchScore;
+  effortChoices = kind === 'effort' ? effortVariants().slice() : [];
+  const source = kind === 'effort' ? effortChoices : kind === 'model' ? models : projects;
+  const score =
+    kind === 'effort' ? effortScore : kind === 'model' ? modelScore : matchScore;
 
   if (!term) {
     matches = source.slice();
@@ -774,16 +863,25 @@ function applyFilter() {
 }
 
 function emptyMessage() {
+  if (pickerMode === 'effort') {
+    const target = effortTarget();
+    if (!target) return 'Tag a model first; effort levels are specific to a model.';
+    if (!effortChoices.length) return `${displayModel(target)} offers no effort levels.`;
+    return 'No matching effort levels.';
+  }
   if (pickerMode === 'model') {
     return models.length
       ? 'No matching models.'
       : "No favourite models. Star models in the Studio's picker and they are offered here.";
   }
   if (!projects.length) return 'No opencode projects found.';
-  // The other list is worth naming only when there is something in it.
-  return models.length
-    ? 'No matching projects. Type model: to pick a model.'
-    : 'No matching projects.';
+  // The other lists are worth naming only when there is something in them.
+  if (models.length) {
+    return effortVariants().length
+      ? 'No matching projects. Type model: or effort: to tag a model or effort.'
+      : 'No matching projects. Type model: to pick a model.';
+  }
+  return 'No matching projects.';
 }
 
 /** Whether a model is the one the Studio would use if no tag were set. */
@@ -797,18 +895,35 @@ function isStudioDefault(model) {
 
 function pickerRow(entry, index) {
   const model = pickerMode === 'model';
+  const effort = pickerMode === 'effort';
+  const target = effort ? effortTarget() : null;
   const row = document.createElement('div');
   row.className = index === cursor ? 'picker-row is-cursor' : 'picker-row';
   row.setAttribute('role', 'option');
   row.setAttribute('aria-selected', index === cursor ? 'true' : 'false');
   row.dataset.index = String(index);
-  row.title = model
-    ? `${entry.providerName || entry.providerID} · ${modelId(entry)}`
-    : entry.directory;
+  row.title = effort
+    ? target
+      ? `Effort levels offered by ${displayModel(target)}`
+      : ''
+    : model
+      ? `${entry.providerName || entry.providerID} · ${modelId(entry)}`
+      : entry.directory;
 
   const name = document.createElement('span');
   name.className = 'picker-name';
-  name.textContent = model ? displayModel(entry) : displayName(entry);
+  name.textContent = effort
+    ? effortLabel(entry)
+    : model
+      ? displayModel(entry)
+      : displayName(entry);
+  if (effort && entry === effortTag) {
+    const badge = document.createElement('span');
+    badge.className = 'picker-badge';
+    badge.textContent = 'tagged';
+    badge.title = 'The effort tag currently set';
+    name.append(' ', badge);
+  }
   if (model && isStudioDefault(entry)) {
     const badge = document.createElement('span');
     badge.className = 'picker-badge';
@@ -819,9 +934,13 @@ function pickerRow(entry, index) {
 
   const pathEl = document.createElement('span');
   pathEl.className = 'picker-path';
-  pathEl.textContent = model
-    ? `${entry.providerName || entry.providerID} · ${modelId(entry)}`
-    : entry.directory;
+  pathEl.textContent = effort
+    ? target
+      ? `${target.providerName || target.providerID} · ${modelId(target)}`
+      : ''
+    : model
+      ? `${entry.providerName || entry.providerID} · ${modelId(entry)}`
+      : entry.directory;
 
   row.append(name, pathEl);
   row.addEventListener('mousedown', (event) => {
@@ -834,17 +953,20 @@ function pickerRow(entry, index) {
 function renderPicker() {
   pickerList.replaceChildren();
 
-  const loading = pickerMode === 'model' ? loadingModels : loadingProjects;
+  const loading = pickerMode === 'project' ? loadingProjects : loadingModels;
   if (loading) {
     pickerCount.textContent = '';
     pickerEmpty.textContent =
-      pickerMode === 'model' ? "Reading the Studio's favourite models…" : 'Loading opencode projects…';
+      pickerMode === 'project'
+        ? 'Loading opencode projects…'
+        : "Reading the Studio's favourite models…";
     pickerEmpty.hidden = false;
     reportSize();
     return;
   }
 
-  const source = pickerMode === 'model' ? models : projects;
+  const source =
+    pickerMode === 'effort' ? effortChoices : pickerMode === 'model' ? models : projects;
   pickerCount.textContent = `${matches.length}/${source.length}`;
   pickerEmpty.hidden = matches.length > 0;
   if (matches.length === 0) pickerEmpty.textContent = emptyMessage();
@@ -874,7 +996,8 @@ function pageSize() {
 
 function choose(entry) {
   if (!entry) return;
-  if (pickerMode === 'model') setModelTag(entry);
+  if (pickerMode === 'effort') setEffortTag(entry);
+  else if (pickerMode === 'model') setModelTag(entry);
   else setProjectTag(entry);
   closePicker();
   query.focus();
@@ -893,8 +1016,8 @@ function openPicker() {
 
   projects = [];
   models = [];
-  studioDefault = null;
   matches = [];
+  effortChoices = [];
   cursor = 0;
   pickerMode = 'project';
   loadingProjects = true;
@@ -935,15 +1058,37 @@ function openPicker() {
       if (!pickerOpen) return;
       models = Array.isArray(payload?.favorites) ? payload.favorites : [];
       studioDefault = payload?.default || null;
+      // Keep the tagged model's effort levels in step with the catalogue.
+      if (modelTag) {
+        const fresh =
+          models.find(
+            (model) =>
+              model.providerID === modelTag.providerID && model.id === modelTag.id,
+          ) ||
+          (studioDefault &&
+          studioDefault.providerID === modelTag.providerID &&
+          studioDefault.id === modelTag.id
+            ? studioDefault
+            : null);
+        if (fresh) {
+          modelTag = {
+            ...modelTag,
+            name: fresh.name || modelTag.name,
+            providerName: fresh.providerName || modelTag.providerName,
+            variants: Array.isArray(fresh.variants) ? fresh.variants : [],
+          };
+        }
+      }
+      reconcileEffort();
+      drawTags();
       loadingModels = false;
-      if (pickerMode === 'model') applyFilter();
+      if (pickerMode === 'model' || pickerMode === 'effort') applyFilter();
     })
     .catch(() => {
       if (!pickerOpen) return;
       models = [];
-      studioDefault = null;
       loadingModels = false;
-      if (pickerMode === 'model') applyFilter();
+      if (pickerMode === 'model' || pickerMode === 'effort') applyFilter();
     });
 }
 
@@ -959,7 +1104,7 @@ function closePicker({ focus = true } = {}) {
   matches = [];
   projects = [];
   models = [];
-  studioDefault = null;
+  effortChoices = [];
   cursor = 0;
   pickerMode = 'project';
   pickerList.replaceChildren();
@@ -1133,7 +1278,7 @@ window.launcher.onSetQuery((text) => {
   // The tags are the field's own content, so they are put back rather than
   // wiped with the words: a programmatic query (history, or the clear after a
   // handoff) replaces the text only.
-  query.replaceChildren(projectChip.chip, modelChip.chip);
+  query.replaceChildren(projectChip.chip, modelChip.chip, effortChip.chip);
   if (text) query.append(document.createTextNode(text));
   keepCaretHolder();
   clearParts();
